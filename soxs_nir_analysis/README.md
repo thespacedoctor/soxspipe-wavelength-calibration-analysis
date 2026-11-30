@@ -2,10 +2,10 @@
 
 This folder contains the `soxs_telluric_wavelength_offsets.py` script (originally written by Michael and adapted by Dave) and data that measure wavelength offsets in SOXS NIR spectra against HITRAN telluric lines. 
 
-Here is an overview of the updates they have made to the script:
+Here is an overview of the updates Dave has made to the script:
 
 * A more robust measurement of the minima of the telluric lines, rejecting the null/erroneous fits. These were hard to find without visualising how the code fit the minima.
-* Below you will find a table of the slit widths for the X-shooter data used for comparison. As you can see, the greatest width is 1.2 arcseconds. Therefore, it is an unfair comparison to compare these against SOXS data with a slit width of 5 arcseconds. All X-shooter data were taken in nodding mode, whereas the SOXS data is a mixture of stare and nodding. 
+* Below you will find a table of the slit widths for the X-shooter data used for comparison. As you can see, the greatest width is 1.2 arcseconds. Therefore, it is an unfair comparison to compare these against SOXS data with a slit width of 5 arcseconds. All X-shooter data were taken in nodding mode, whereas the SOXS data is a mixture of stare and nodding. The script now has a `MAX_SLIT_WIDTH_ARCSEC` setting to set the maximum slit width allowed in the comparison plots.
 
 | Slit Width | Frequency |
 |--------|-----------|
