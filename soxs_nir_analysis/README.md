@@ -16,6 +16,21 @@ Here is an overview of the updates Dave has made to the script:
 | **Total** | **20** |
 
 
+## Comparison of the 1751.1 nm HITRAN line region
+
+**soxspipe v0.17.1**
+
+<img width="1589" height="1082" alt="image" src="https://github.com/user-attachments/assets/f2cccdc0-03dd-4891-8316-50370fe5f7d1" />
+
+**soxspipe v0.19.0**
+
+<img width="1658" height="1123" alt="image" src="https://github.com/user-attachments/assets/65413afb-da8f-4c3e-a42b-750f3e27ccf5" />
+
+**soxspipe v0.20.0**
+
+<img width="1727" height="1112" alt="image" src="https://github.com/user-attachments/assets/9004b1ea-8661-4560-9a9a-a5d8fc09e056" />
+
+
 
 ## What the script does
 
