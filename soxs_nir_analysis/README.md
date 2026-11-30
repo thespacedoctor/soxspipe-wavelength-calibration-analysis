@@ -19,10 +19,8 @@ Here is an overview of the updates Dave has made to the script:
 
 ## What the script does
 
-
-
 1. Load the HITRAN line list and convert it from vacuum to air wavelengths (see [Wavelength conversion](#wavelength-conversion)). Choose the reference line: the line closest to the center of `SHIFT_REFERENCE_WINDOW`.
-2. Load the SOXS spectra (`*_EXTRACTED_ME*.fits` in `SOXS_ROOT`). Keep a spectrum only if its `OBS NAME` (or `OBJECT`) header contains `SOXS_MATCH_STRING`. Skip files with `NOTFLAT` or `ERROR` in the name. Load the X-Shooter spectra in the same way with `XSHOOTER_MATCH_STRING`.
+2. Load the SOXS spectra (`*SPECTRUM*.fits` in `SOXS_ROOT`). Keep a spectrum only if its `OBS NAME` (or `OBJECT`) header contains `SOXS_MATCH_STRING`. Skip files with `NOTFLAT` or `ERROR` in the name. Load the X-Shooter spectra in the same way with `XSHOOTER_MATCH_STRING`.
 3. Divide the flux of each spectrum by its median (or mean, or maximum) in `NORM_WAVE_RANGE`.
 4. Find one global wavelength shift for each SOXS spectrum. Fit a polynomial of degree `SHIFT_POLY_DEGREE` to the flux in `SHIFT_REFERENCE_WINDOW`. Take the wavelength of the minimum of the fit. The shift is the reference HITRAN wavelength minus that minimum.
 5. For each HITRAN line in the wavelength range of the spectrum, find the flux minimum within `SEARCH_HALF_WINDOW_NM` of the line. Refine the minimum with a parabola through the three lowest points. The offset is the minimum minus the HITRAN wavelength. The script does this for the original and for the shifted wavelengths. It rejects an offset if it is larger than `MAX_OFFSET_TO_ACCEPT_NM`, if the window has fewer than `MIN_POINTS_IN_WINDOW` points, or (when `MIN_DEPTH` is set) if the line is too shallow.
