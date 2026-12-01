@@ -4,6 +4,8 @@ This folder holds the script `soxs_telluric_wavelength_offsets.py`. Michaël wro
 
 The spectra are not in this repository. Before you run the script, set `SOXS_ROOT` and `XSHOOTER_ROOT` to the folders that hold your spectra.
 
+TL;DR ... skip to the [results]([#results).
+
 ## Changes Dave made to the script
 
 - `MAX_SLIT_WIDTH_ARCSEC` sets the widest slit of the SOXS spectra that the script uses and plots. It is needed because the X-Shooter comparison spectra were all taken in nodding mode with slits of 1.2 arcsec or narrower (see the table below), while the SOXS spectra mix stare and nodding mode and include a 5 arcsec slit. A wide-slit SOXS spectrum is not a fair comparison with these X-Shooter spectra.
@@ -24,20 +26,6 @@ The spectra are not in this repository. Before you run the script, set `SOXS_ROO
 - `REFINE_HALF_WINDOW_NM` and `CLIP_SIGMA` control the global shift of each spectrum. The shift is now the clipped median of the offsets of all accepted lines, with a second pass in a narrower window. It replaces the shift from a polynomial fit to one reference line, which depended on that one line.
 - `DIAGNOSTIC_CUTOUTS` writes a PDF that shows the fit to each line, coloured by status (accepted, clipped, or rejected). It is needed because bad fits to the minima were hard to find without seeing them.
 - `VERBOSE` prints the detail of each file. By default the script prints only four numbered stages and one results table for each instrument, which makes the output easier to read.
-
-## Comparison of the 1751.1 nm HITRAN line region
-
-**soxspipe v0.17.1**
-
-<img width="1589" height="1082" alt="image" src="https://github.com/user-attachments/assets/f2cccdc0-03dd-4891-8316-50370fe5f7d1" />
-
-**soxspipe v0.19.0**
-
-<img width="1658" height="1123" alt="image" src="https://github.com/user-attachments/assets/65413afb-da8f-4c3e-a42b-750f3e27ccf5" />
-
-**soxspipe v0.20.0**
-
-<img width="1727" height="1112" alt="image" src="https://github.com/user-attachments/assets/9004b1ea-8661-4560-9a9a-a5d8fc09e056" />
 
 ## What the script does
 
@@ -129,3 +117,20 @@ The script writes these files with the start `XSH_OUTFILE_PREFIX`, in the same f
 The script writes no `reference_lines` file for X-Shooter. The SOXS `_lines.csv` and `_summary.csv` are the same as before, and still hold the X-Shooter control rows.
 
 A new run overwrites files that have the same name. Files from earlier runs that used a different prefix stay in the folder.
+
+## Results
+
+### Comparison of the 1751.1 nm HITRAN line region
+
+**soxspipe v0.17.1**
+
+<img width="1589" height="1082" alt="image" src="https://github.com/user-attachments/assets/f2cccdc0-03dd-4891-8316-50370fe5f7d1" />
+
+**soxspipe v0.19.0**
+
+<img width="1658" height="1123" alt="image" src="https://github.com/user-attachments/assets/65413afb-da8f-4c3e-a42b-750f3e27ccf5" />
+
+**soxspipe v0.20.0**
+
+<img width="1727" height="1112" alt="image" src="https://github.com/user-attachments/assets/9004b1ea-8661-4560-9a9a-a5d8fc09e056" />
+
