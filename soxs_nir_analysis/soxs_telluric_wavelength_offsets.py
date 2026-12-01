@@ -1,4 +1,17 @@
 #!/usr/bin/env python3
+"""*Measure the wavelength offsets of SOXS NIR spectra against HITRAN telluric lines*
+
+The script finds the telluric absorption lines of a HITRAN line list in SOXS standard-star spectra, measures how far each line sits from its HITRAN wavelength, and derives one global shift per spectrum. X-shooter spectra of a telluric standard are measured the same way: they validate the line list and act as a control.
+
+**Usage:**
+
+Edit the USER SETTINGS block below, then run the script from the ``soxs_nir_analysis`` folder:
+
+    python soxs_telluric_wavelength_offsets.py
+
+Tables and plots are written to ``OUTDIR`` (a folder inside ``SOXS_ROOT``). See ``README.md`` for the method.
+"""
+import re
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -9,38 +22,63 @@ import pandas as pd
 from astropy.io import fits
 from astropy.stats import sigma_clip, sigma_clipped_stats
 from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.ticker import ScalarFormatter
 from scipy.optimize import OptimizeWarning, curve_fit
 
 # =========================
-# INPUTS
+# USER SETTINGS
 # =========================
-SOXS_ROOT = Path("data/soxs_extractions_0.17.1")
-SOXS_ROOT = Path("data/soxs_extractions_0.19.0")
-# SOXS_ROOT = Path("data/tmp")
+# SOXS DATA SET TO ANALYSE. OTHER SETS: data/soxs_extractions_0.17.1, data/soxs_extractions_0.19.0.
+SOXS_ROOT = Path("data/soxs_extractions_0.20.0")
+# HITRAN TELLURIC LINE LIST (VACUUM NM, ONE LINE PER ROW).
 TELL_FILE = Path("reference/telluric_5_lines.dat")
+# FOLDER TREE OF ARCHIVAL X-SHOOTER TELLURIC-STANDARD SPECTRA.
 XSHOOTER_ROOT = Path("data/xshooter_extractions")
 
-SOXS_MATCH_STRING = "SOXS_LTT3218"
-SOXS_MATCH_STRING = "SOXS_Feige110"
-SOXS_MATCH_STRING = "SOXS_EG21"
-SOXS_FLUX_COL = "FLUX_COUNTS"
+# A SOXS SPECTRUM IS KEPT WHEN ANY OF THESE STRINGS MATCHES ITS OBSERVATION NAME.
+SOXS_MATCH_STRING = ["SOXS_LTT3218", "SOXS_Feige110", "SOXS_EG21"]
+# MAXIMUM SLIT WIDTH (ARCSEC) OF SOXS SPECTRA TO USE; NONE DISABLES THE CUT.
+MAX_SLIT_WIDTH_ARCSEC = 5.0
+# AN X-SHOOTER SPECTRUM IS KEPT WHEN THIS STRING MATCHES ITS OBSERVATION NAME.
 XSHOOTER_MATCH_STRING = "Hip012377_TELL_SLT"
-XSHOOTER_FILENAME = "SDP_TELL_SLIT_FLUX_MERGE1D_NIR.fits"
+# MAXIMUM NUMBER OF X-SHOOTER SPECTRA TO LOAD.
 MAX_XSHOOTER_FILES = 20
 
+# NORMALISE EACH SPECTRUM BY ITS FLUX IN NORM_WAVE_RANGE (NM); NORM_MODE IS "median", "mean" OR "max".
 NORMALIZE = True
 NORM_MODE = "median"
 NORM_WAVE_RANGE = (1671, 1676)
 
+# SHOW_FIG OPENS EACH FIGURE IN A WINDOW; SAVE_FIG WRITES THE PNG PLOTS TO OUTDIR.
+SHOW_FIG = True
+SAVE_FIG = True
+# WRITE A PDF OF PER-LINE CUTOUTS FOR THE FIRST SPECTRUM OF EACH INSTRUMENT.
+DIAGNOSTIC_CUTOUTS = True
+# WAVELENGTH RANGE (NM) OF THE SPECTRUM OVERVIEW PLOT AND OF ITS ZOOMED PANEL.
 TOPPANEL_WAVE_RANGE = (1700, 1850)
 OVERVIEW_ZOOM_WINDOW = (1750.0, 1752.0)
+# AXIS LIMITS (NM) OF THE OFFSET PLOTS; NONE LETS MATPLOTLIB CHOOSE.
+XLIM_NM = None
+YLIM_OFFSET_NM = (-0.3, 0.3)
 
+# PRINT PER-FILE DETAIL (SKIPPED FILES, SAVED PATHS) AS WELL AS THE SUMMARY.
+VERBOSE = False
+
+# =========================
+# ADVANCED SETTINGS (LINE MEASUREMENT)
+# =========================
 SEARCH_HALF_WINDOW_NM = 0.25
 REFINE_HALF_WINDOW_NM = 0.15
 MAX_OFFSET_TO_ACCEPT_NM = SEARCH_HALF_WINDOW_NM
 
 MIN_POINTS_IN_WINDOW = 5
+# WINDOW NEVER NARROWER THAN +/- THIS MANY LOCAL PIXEL STEPS.
+MIN_HALF_WINDOW_PIXELS = 3
+# SAMPLES EITHER SIDE OF THE LINE USED TO ESTIMATE THE LOCAL PIXEL STEP.
+PIXEL_STEP_SAMPLES_PER_SIDE = 4
 PARABOLA_REFINE = True
 MIN_DEPTH = 0.05
 MAX_CORE_RATIO = 0.1
@@ -78,22 +116,21 @@ CLIP_TREND_WINDOW_NM = 20
 CLIP_SIGMA = 3.0
 MIN_LINES_FOR_TREND = 10
 MIN_TREND_NEIGHBOURS = 3
+
+# =========================
+# INTERNAL CONSTANTS (DO NOT EDIT)
+# =========================
+OUTDIR = SOXS_ROOT / "plots_soxs_telluric_offsets"
+OUTFILE_PREFIX = f"{'_'.join(SOXS_MATCH_STRING)}_telluric_offsets"
+XSH_OUTFILE_PREFIX = f"XSHOOTER_{XSHOOTER_MATCH_STRING}_telluric_offsets"
+
+SOXS_FLUX_COL = "FLUX_COUNTS"
+SLIT_HEADER_KEYS = ["HIERARCH ESO INS OPTI5 NAME", "HIERARCH ESO INS SLIT NAME", "HIERARCH ESO INS SLIT1 NAME"]
+XSHOOTER_FILENAME = "SDP_TELL_SLIT_FLUX_MERGE1D_NIR.fits"
 MAD_TO_SIGMA = 1.4826
 
-DIAGNOSTIC_CUTOUTS = True
-
-N_ROWS = 3
-N_COLS = 4
-PANELS_PER_FIG = N_ROWS * N_COLS
-
-XLIM_NM = None
-YLIM_OFFSET_NM = (-0.3, 0.3)
-
-SAVE_FIG = True
-SHOW_FIG = True
-
-OUTDIR = SOXS_ROOT / "plots_soxs_telluric_offsets"
-OUTFILE_PREFIX = f"{SOXS_MATCH_STRING}_telluric_offsets"
+# NUMBER OF STAGES PRINTED BY MAIN.
+N_STAGES = 4
 
 RESULT_COLUMNS = [
     "wmin_nm",
@@ -124,16 +161,108 @@ CONTINUUM_MODES = ["two_sided", "one_sided"]
 LOADER_ERRORS = (OSError, KeyError, ValueError, TypeError)
 REASONS = ["ok", "too_few_points", "edge_minimum", "no_continuum", "too_shallow", "saturated", "offset_too_large"]
 
+N_ROWS = 3
+N_COLS = 4
+PANELS_PER_FIG = N_ROWS * N_COLS
+
+CUTOUT_FLUX_COLOR = "tab:blue"
+CUTOUT_CONTINUUM_COLOR = "tab:purple"
+CUTOUT_SIDEBAND_COLOR = "tab:cyan"
+CUTOUT_CORE_COLOR = "tab:gray"
+CUTOUT_HITRAN_COLOR = "tab:orange"
+# COLOUR OF THE MINIMUM MARKER AND THE PANEL BORDER FOR EACH LINE STATUS.
+CUTOUT_STATUS_COLORS = {"accepted": "tab:green", "clipped": "tab:orange", "rejected": "tab:red"}
+CUTOUT_BORDER_WIDTH = 2.0
+# FRACTION OF THE CUTOUT PAGE HEIGHT RESERVED FOR THE LEGEND.
+CUTOUT_LEGEND_SPACE = 0.04
+
 COLOR_SOXS = "tab:cyan"
 COLOR_SOXS_SHIFTED = "tab:blue"
+COLOR_XSH = "tab:orange"
+COLOR_XSH_SHIFTED = "tab:red"
+
+# PLOT LABEL AND (ORIGINAL, SHIFTED) COLOURS FOR EACH INSTRUMENT.
+INSTRUMENT_STYLE = {
+    "SOXS": {"label": "SOXS", "colors": (COLOR_SOXS, COLOR_SOXS_SHIFTED)},
+    "XSHOOTER": {"label": "X-shooter", "colors": (COLOR_XSH, COLOR_XSH_SHIFTED)},
+}
 
 
-def format_axes_no_scientific(ax):
-    # DISABLE SCIENTIFIC AXIS LABEL FORMATTING.
-    formatter = ScalarFormatter(useOffset=False)
-    formatter.set_scientific(False)
-    ax.xaxis.set_major_formatter(formatter)
-    ax.yaxis.set_major_formatter(formatter)
+# =========================
+# TERMINAL OUTPUT
+# =========================
+def log_step(stage: int, message: str) -> None:
+    """*print a numbered stage header*
+
+    **Key Arguments:**
+
+    - ``stage`` -- the stage number, from 1 to ``N_STAGES``
+    - ``message`` -- what the stage does
+    """
+    print(f"\n[{stage}/{N_STAGES}] {message}")
+
+
+def log_detail(message: str) -> None:
+    """*print an indented detail line, only when ``VERBOSE`` is true*
+
+    **Key Arguments:**
+
+    - ``message`` -- the detail to print
+    """
+    if VERBOSE:
+        print(f"    {message}")
+
+
+def log_file_counts(label: str, nFiles: int, nKept: int, nFailed: int) -> None:
+    """*print one summary line for the file scan of one instrument*
+
+    **Key Arguments:**
+
+    - ``label`` -- the instrument name to print
+    - ``nFiles`` -- the number of files found
+    - ``nKept`` -- the number of spectra loaded
+    - ``nFailed`` -- the number of files that could not be read
+    """
+    nSkipped = nFiles - nKept - nFailed
+    files = "file" if nFiles == 1 else "files"
+    print(f"  {label}: {nFiles} {files}, {nKept} kept, {nSkipped} skipped, {nFailed} failed")
+
+
+def trim_common_suffix(names: list[str]) -> list[str]:
+    """*remove the ending that all names share, cut at a "_" or "/" separator, so that the names fit a terminal table*
+
+    **Key Arguments:**
+
+    - ``names`` -- the spectrum names
+
+    **Return:**
+
+    - ``trimmed`` -- the names without their shared ending; a single name, or a list with duplicate names, is returned unchanged
+
+    **Usage:**
+
+        trim_common_suffix(["a/SDP.fits", "b/SDP.fits"])  # ["a", "b"]
+    """
+    # DUPLICATE NAMES SHARE THEIR WHOLE LENGTH, SO TRIMMING WOULD ONLY HIDE WHAT LITTLE TELLS THEM APART.
+    if len(names) < 2 or len(set(names)) < len(names):
+        return list(names)
+
+    reversedNames = [name[::-1] for name in names]
+    nCommon = 0
+    for chars in zip(*reversedNames):
+        if len(set(chars)) > 1:
+            break
+        nCommon += 1
+
+    # CUT THE SHARED ENDING AT ITS FIRST SEPARATOR, SO NO NAME LOSES PART OF A TOKEN.
+    suffix = names[0][len(names[0]) - nCommon :]
+    cuts = [i for i in (suffix.find("_"), suffix.find("/")) if i >= 0]
+    if not cuts:
+        return list(names)
+    cutLength = nCommon - min(cuts)
+    trimmed = [name[: len(name) - cutLength] for name in names]
+
+    return list(names) if any(not name for name in trimmed) else trimmed
 
 
 # =========================
@@ -245,6 +374,38 @@ def chunks(seq, size):
 # =========================
 # READ SOXS
 # =========================
+def parse_slit_width_from_text(text: str) -> float | None:
+    # PARSE "SLIT<WIDTH>" FROM TEXT, E.G. "SLIT1_0" OR "SLIT1.0" GIVE 1.0, "slit5" GIVES 5.0; NONE WHEN ABSENT.
+    m = re.search(r"slit[_\-\s]*(\d+)(?:[._](\d+))?", str(text), re.IGNORECASE)
+    if not m:
+        return None
+    return float(f"{m.group(1)}.{m.group(2) or 0}")
+
+
+def get_slit_width_arcsec(header, filepath: Path | None = None, obs_name: str = "") -> float | None:
+    # PARSE THE SLIT WIDTH (ARCSEC) OF ONE EXPOSURE; NONE WHEN UNAVAILABLE.
+    # ORDER: SLIT HEADER KEYWORD, THEN FILENAME, THEN OBS NAME. THE OBS NAME COMES LAST
+    # BECAUSE IT NAMES THE WHOLE OB AND CAN LIST SEVERAL SLITS (E.G. "..._slit5_slit1_stare_nod").
+    slit = get_header_value(header, SLIT_HEADER_KEYS, default="")
+    if slit:
+        width = parse_slit_width_from_text(str(slit))
+        if width is not None:
+            return width
+        # HEADER VALUE MAY BE A BARE NUMBER WITH NO "SLIT" PREFIX, E.G. "1.0".
+        match = re.search(r"(\d+(?:\.\d+)?)", str(slit))
+        if match:
+            return float(match.group(1))
+
+    if filepath is not None:
+        width = parse_slit_width_from_text(filepath.name)
+        if width is not None:
+            return width
+
+    # AN OBS NAME LISTING MORE THAN ONE DISTINCT SLIT CANNOT NAME THIS EXPOSURE'S SLIT.
+    obsWidths = {parse_slit_width_from_text(part) for part in re.findall(r"slit[_\-\s]*\d+(?:[._]\d+)?", obs_name, re.IGNORECASE)}
+    return obsWidths.pop() if len(obsWidths) == 1 else None
+
+
 def read_soxs_spectrum(filepath: Path):
     # READ ONE SOXS SPECTRUM AND STANDARDIZE ITS FIELDS.
     with fits.open(filepath) as hdul:
@@ -258,8 +419,19 @@ def read_soxs_spectrum(filepath: Path):
             ["HIERARCH ESO OBS NAME", "OBS.NAME", "OBSNAME", "OBJECT"],
         )
 
-        if SOXS_MATCH_STRING.upper() not in obs_name.upper():
+        if not any(match.upper() in obs_name.upper() for match in SOXS_MATCH_STRING):
+            log_detail(f"SOXS {filepath.name}: skipped, other target ({obs_name})")
             return None
+
+        # SKIP SPECTRA OBSERVED WITH A SLIT WIDER THAN THE MAXIMUM.
+        slitWidth = get_slit_width_arcsec(header, filepath, obs_name)
+        if MAX_SLIT_WIDTH_ARCSEC is not None:
+            # ALWAYS PRINTED, NOT ONLY WHEN VERBOSE: THE SLIT CUT CANNOT BE APPLIED TO THIS SPECTRUM.
+            if slitWidth is None:
+                print(f"  ! SOXS {filepath.name}: slit width unknown, kept")
+            elif slitWidth > MAX_SLIT_WIDTH_ARCSEC:
+                log_detail(f"SOXS {filepath.name}: skipped, slit {slitWidth} > {MAX_SLIT_WIDTH_ARCSEC} arcsec")
+                return None
 
         # CHOOSE THE BEST AVAILABLE WAVELENGTH COLUMN.
         if "WAVE" in colnames:
@@ -301,19 +473,19 @@ def try_read(reader: Callable[[Path], dict | None], filepath: Path, instrument: 
         return reader(filepath), None
     except LOADER_ERRORS as e:
         error = f"{type(e).__name__}: {e}"
-        print(f"[{instrument} ERROR] {filepath}")
-        print(f"             {error}")
+        log_detail(f"{instrument} {filepath.name}: failed, {error}")
         return None, {"instrument": instrument, "file": filepath, "error": error}
 
 
 def find_soxs_spectra() -> tuple[list, list]:
     # SCAN THE SOXS DIRECTORY AND LOAD MATCHING FILES; RETURN (SPECTRA, FAILED FILES).
-    files = sorted(SOXS_ROOT.glob("*_EXTRACTED_ME*.fits"))
+    files = sorted(set(SOXS_ROOT.glob("*_EXTRACTED_ME*.fits")) | set(SOXS_ROOT.glob("*SOXS_SPECTRUM*.fits")))
     spectra, failures = [], []
 
     # SKIP KNOWN BAD FILES AND KEEP ONLY READABLE SPECTRA.
     for f in files:
         if "NOTFLAT" in f.name or "ERROR" in f.name:
+            log_detail(f"SOXS {f.name}: skipped, NOTFLAT or ERROR in the file name")
             continue
 
         spec, failure = try_read(read_soxs_spectrum, f, "SOXS")
@@ -323,6 +495,7 @@ def find_soxs_spectra() -> tuple[list, list]:
         elif spec is not None:
             spectra.append(spec)
 
+    log_file_counts("SOXS", len(files), len(spectra), len(failures))
     return spectra, failures
 
 
@@ -441,6 +614,22 @@ def extract_window(wave_nm, flux, line_nm: float, half_window_nm: float) -> tupl
     return wave_nm[inWindow], flux[inWindow]
 
 
+def local_pixel_step(wave_nm, line_nm: float) -> float:
+    # MEDIAN WAVELENGTH SPACING OF THE FINITE SAMPLES NEAREST THE LINE; NAN WITHOUT A POSITIVE SPACING.
+    wave = np.asarray(wave_nm, dtype=float)
+    finiteWave = np.sort(wave[np.isfinite(wave)])
+    if finiteWave.size < 2:
+        return np.nan
+
+    centre = int(np.searchsorted(finiteWave, line_nm))
+    nearby = finiteWave[max(centre - PIXEL_STEP_SAMPLES_PER_SIDE, 0) : centre + PIXEL_STEP_SAMPLES_PER_SIDE]
+
+    # DUPLICATE WAVELENGTHS GIVE ZERO SPACINGS, WHICH ARE NOT A PIXEL STEP.
+    spacings = np.diff(nearby)
+    spacings = spacings[spacings > 0]
+    return float(np.median(spacings)) if spacings.size else np.nan
+
+
 def has_both_sides(x: np.ndarray, min_points: int, min_per_side: int = 1) -> bool:
     # TRUE WHEN THERE ARE ENOUGH POINTS WITH ENOUGH ON EACH SIDE OF THE CENTRE.
     return x.size >= min_points and int((x < 0).sum()) >= min_per_side and int((x > 0).sum()) >= min_per_side
@@ -526,6 +715,23 @@ def sideband_continuum(x: np.ndarray, y: np.ndarray) -> tuple[float, str]:
     return np.nan, "none"
 
 
+def sideband_points_at_minimum(
+    wave_nm,
+    flux,
+    wmin_nm: float,
+    core_half_width_nm: float,
+    sideband_width_nm: float = SIDEBAND_WIDTH_NM,
+    masked_lines_nm: np.ndarray | None = None,
+    mask_half_width_nm: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    # SIDEBAND PIXELS (OFFSET FROM THE MINIMUM, FLUX) THAT THE CONTINUUM FIT USES.
+    reach = core_half_width_nm + sideband_width_nm
+    w, f = extract_window(wave_nm, flux, wmin_nm, reach)
+    return select_sideband_points(
+        w, f, wmin_nm, core_half_width_nm, sideband_width_nm, masked_lines_nm, mask_half_width_nm
+    )
+
+
 def continuum_at_minimum(
     wave_nm,
     flux,
@@ -536,10 +742,8 @@ def continuum_at_minimum(
     mask_half_width_nm: float | None = None,
 ) -> tuple[float, str]:
     # SIDEBAND CONTINUUM AND ITS MODE AT THE MINIMUM: THE CORE AND THE SIDEBANDS ARE BOTH CENTRED ON THE MINIMUM.
-    reach = core_half_width_nm + sideband_width_nm
-    w, f = extract_window(wave_nm, flux, wmin_nm, reach)
-    x, y = select_sideband_points(
-        w, f, wmin_nm, core_half_width_nm, sideband_width_nm, masked_lines_nm, mask_half_width_nm
+    x, y = sideband_points_at_minimum(
+        wave_nm, flux, wmin_nm, core_half_width_nm, sideband_width_nm, masked_lines_nm, mask_half_width_nm
     )
     continuum, mode = sideband_continuum(x, y)
 
@@ -561,7 +765,12 @@ def find_local_minimum_near_line(
     sideband_width_nm: float = SIDEBAND_WIDTH_NM,
     other_lines_nm: np.ndarray | None = None,
 ) -> dict:
-    # REQUIRE ENOUGH SAMPLES BEFORE LOOKING FOR A MINIMUM.
+    # AT COARSE SAMPLING THE REFINE WINDOW CANNOT BE NARROWER THAN +/- 3 PIXELS WITHOUT FAILING MIN_POINTS_IN_WINDOW,
+    # SO IT IS FLOORED ON PURPOSE. THE WIDENING IS CAPPED AT MAX_OFFSET_NM AND NEVER SHRINKS THE CALLER'S WINDOW.
+    pixelStep = local_pixel_step(wave_nm, line_nm)
+    if np.isfinite(pixelStep):
+        widenedHalfWindow = MIN_HALF_WINDOW_PIXELS * pixelStep
+        half_window_nm = min(max(half_window_nm, widenedHalfWindow), max(half_window_nm, max_offset_nm))
     w, f = extract_window(wave_nm, flux, line_nm, half_window_nm)
     if w.size < min_points:
         return minimum_result("too_few_points")
@@ -800,6 +1009,13 @@ def derive_global_shift(
 # =========================
 # MEASURE ALL HITRAN OFFSETS
 # =========================
+def neighbour_lines(line_nm: float, mask_lines_nm: np.ndarray | None, mask_offset_nm: float) -> np.ndarray | None:
+    # THE OTHER HITRAN LINES, MOVED TO WHERE THE DATA SHOWS THEM; NONE WITHOUT A MASK LIST.
+    if mask_lines_nm is None:
+        return None
+    return mask_lines_nm[np.abs(mask_lines_nm - line_nm) > OTHER_LINE_TOLERANCE_NM] + mask_offset_nm
+
+
 def measure_offsets_for_spectrum(
     wave_nm,
     flux,
@@ -824,10 +1040,7 @@ def measure_offsets_for_spectrum(
     # MEASURE EACH LINE INDEPENDENTLY.
     rows = []
     for line_nm in lines_here:
-        others = None
-        if mask_lines_nm is not None:
-            others = mask_lines_nm[np.abs(mask_lines_nm - line_nm) > OTHER_LINE_TOLERANCE_NM] + mask_offset_nm
-
+        others = neighbour_lines(line_nm, mask_lines_nm, mask_offset_nm)
         result = find_local_minimum_near_line(
             wave_nm, flux, line_nm, half_window_nm=half_window_nm, line_sigma_nm=line_sigma_nm, other_lines_nm=others
         )
@@ -917,15 +1130,24 @@ def measure_spectra(spectra: list, lines_nm: np.ndarray) -> tuple[list, list]:
     return results, sigmas
 
 
+def spectrum_name(spec: dict, instrument: str) -> str:
+    # X-SHOOTER FILE NAMES REPEAT ACROSS FOLDERS, SO THEY CARRY THE FOLDER NAME; SOXS NAMES ARE UNIQUE.
+    return xshooter_name(spec) if instrument == "XSHOOTER" else spec["file"].name
+
+
 def build_analysis_results(
-    soxs: list, lines_nm: np.ndarray, validation: pd.DataFrame, all_lines_nm: np.ndarray | None = None
+    spectra: list,
+    lines_nm: np.ndarray,
+    validation: pd.DataFrame,
+    all_lines_nm: np.ndarray | None = None,
+    instrument: str = "SOXS",
 ) -> tuple[list, list]:
-    # COLLECT ORIGINAL AND SHIFTED OFFSETS PER SOXS SPECTRUM; RETURN (RESULTS, FAILED SPECTRA).
+    # COLLECT ORIGINAL AND SHIFTED OFFSETS PER SPECTRUM OF ONE INSTRUMENT; RETURN (RESULTS, FAILED SPECTRA).
     # ALL_LINES_NM IS THE FULL HITRAN LIST, USED TO MASK NEIGHBOURING LINES OUT OF THE SIDEBANDS.
     results, failures = [], []
     allLines = np.asarray(lines_nm if all_lines_nm is None else all_lines_nm, dtype=float)
 
-    for s in soxs:
+    for s in spectra:
         sigmaInfo = estimate_line_sigma(s["wave"], s["flux"], lines_nm, allLines)
         sigma = sigmaInfo["sigma_nm"]
 
@@ -939,9 +1161,8 @@ def build_analysis_results(
                 mask_offset_nm=sigmaInfo["median_offset_nm"],
             )
         except ValueError as e:
-            print(f"[SOXS SHIFT ERROR] {s['file']}")
-            print(f"                  {e}")
-            failures.append({"instrument": "SOXS", "file": s["file"], "error": str(e)})
+            log_detail(f"{instrument} {spectrum_name(s, instrument)}: global shift failed, {e}")
+            failures.append({"instrument": instrument, "file": s["file"], "error": str(e)})
             continue
 
         # MEASURE THE SHIFTED SPECTRUM WITH THE SAME WINDOW AS THE SHIFT ESTIMATOR (REFINE PASS).
@@ -964,15 +1185,16 @@ def build_analysis_results(
 
         results.append(
             {
-                "instrument": "SOXS",
-                "name": s["file"].name,
-                "date": s["date"],
+                "instrument": instrument,
+                "name": spectrum_name(s, instrument),
+                "date": s.get("date", "UNKNOWN"),
                 "file": s["file"],
                 "wave": s["wave"],
                 "flux": s["flux"],
                 "shift_nm": shiftInfo["shift_nm"],
                 "shift_info": shiftInfo,
                 "sigma_info": sigmaInfo,
+                "all_lines_nm": allLines,
                 "results_original": original,
                 "results_shifted": shifted,
                 "differential_original": differential_offsets(original, validation),
@@ -981,6 +1203,21 @@ def build_analysis_results(
         )
 
     return results, failures
+
+
+def rebase_differentials_on_shifted_median(results: list, lines_nm: np.ndarray) -> list:
+    # RECOMPUTE THE DIFFERENTIALS AGAINST THE PER-LINE MEDIAN OF THE SHIFTED SPECTRA OF THE SAME SET.
+    # FOR X-SHOOTER, THE VALIDATION MEDIAN COMES FROM THE UNSHIFTED SPECTRA, SO THE COMMON SHIFT WOULD
+    # STAY IN EVERY SHIFTED DIFFERENTIAL; AGAINST THE SHIFTED MEDIAN THEY SHOW THE SCATTER BETWEEN SPECTRA.
+    reference = validate_reference_lines([res["results_shifted"] for res in results], lines_nm, min_spectra=1)
+    return [
+        {
+            **res,
+            "differential_original": differential_offsets(res["results_original"], reference),
+            "differential_shifted": differential_offsets(res["results_shifted"], reference),
+        }
+        for res in results
+    ]
 
 
 # =========================
@@ -1018,6 +1255,7 @@ def read_xshooter_spectrum(filepath: Path):
                 break
 
         if XSHOOTER_MATCH_STRING.upper() not in obs_name.upper():
+            log_detail(f"X-shooter {filepath.parent.name}/{filepath.name}: skipped, other target ({obs_name})")
             return None
 
         # IDENTIFY THE TABLE HDU AND ITS KEY COLUMNS.
@@ -1093,9 +1331,11 @@ def find_xshooter_spectra() -> tuple[list, list]:
     # ENFORCE THE FILE LIMIT AND SKIP EXCLUDED PATHS.
     for f in files:
         if len(spectra) >= MAX_XSHOOTER_FILES:
+            log_detail(f"X-shooter: reached MAX_XSHOOTER_FILES ({MAX_XSHOOTER_FILES}), remaining files skipped")
             break
 
         if is_in_corron_path(f):
+            log_detail(f"X-shooter {f.parent.name}/{f.name}: skipped, _CorrOn folder")
             continue
 
         spec, failure = try_read(read_xshooter_spectrum, f, "XSHOOTER")
@@ -1105,12 +1345,22 @@ def find_xshooter_spectra() -> tuple[list, list]:
         elif spec is not None:
             spectra.append(spec)
 
+    log_file_counts("X-shooter", len(files), len(spectra), len(failures))
     return spectra, failures
 
 
 # =========================
 # PLOTS
 # =========================
+def format_axes_no_scientific(ax):
+    # DISABLE SCIENTIFIC AXIS LABEL FORMATTING.
+    formatter = ScalarFormatter(useOffset=False)
+    formatter.set_scientific(False)
+    ax.xaxis.set_major_formatter(formatter)
+    ax.yaxis.set_major_formatter(formatter)
+
+
+
 def apply_plot_style():
     # APPLY GLOBAL MATPLOTLIB STYLE FOR CONSISTENT FIGURES.
     plt.rcParams.update(
@@ -1136,8 +1386,9 @@ def make_axes_grid(n_rows: int = N_ROWS, n_cols: int = N_COLS):
 
 
 def panel_title(res):
-    # FORMAT PANEL TITLE WITH DATE, SHIFT, AND FILE NAME.
-    return f"SOXS: {res['date']} | shift={res['shift_nm']:+.4f} nm\n" f"{res['name']}"
+    # FORMAT PANEL TITLE WITH INSTRUMENT, DATE, SHIFT, AND FILE NAME.
+    label = INSTRUMENT_STYLE[res["instrument"]]["label"]
+    return f"{label}: {res['date']} | shift={res['shift_nm']:+.4f} nm\n" f"{res['name']}"
 
 
 def add_offset_stats_box(ax, label: str, offsets, y_pos: float = 0.98, color: str = "black") -> None:
@@ -1181,10 +1432,14 @@ def plot_offsets_series(
         )
 
 
-def plot_offset_grid(all_results):
-    # PLOT PER-SPECTRUM OFFSETS IN PAGINATED GRIDS.
+def plot_offset_grid(all_results: list, instrument: str = "SOXS", prefix: str | None = None) -> list:
+    # PLOT PER-SPECTRUM OFFSETS IN PAGINATED GRIDS; RETURN THE PATHS WRITTEN.
+    prefix = OUTFILE_PREFIX if prefix is None else prefix
+    label = INSTRUMENT_STYLE[instrument]["label"]
+    colorOriginal, colorShifted = INSTRUMENT_STYLE[instrument]["colors"]
     apply_plot_style()
     OUTDIR.mkdir(parents=True, exist_ok=True)
+    written = []
 
     # DRAW ONE PAGE OF PANELS AT A TIME.
     for page, page_results in chunks(all_results, PANELS_PER_FIG):
@@ -1201,11 +1456,11 @@ def plot_offset_grid(all_results):
             r_orig = res["results_original"]
             r_shift = res["results_shifted"]
 
-            plot_offsets_series(ax, r_orig, "x", COLOR_SOXS, "SOXS original - HITRAN", alpha=0.75)
-            plot_offsets_series(ax, r_shift, "o", COLOR_SOXS_SHIFTED, "SOXS shifted - HITRAN", alpha=0.85)
+            plot_offsets_series(ax, r_orig, "x", colorOriginal, f"{label} original - HITRAN", alpha=0.75)
+            plot_offsets_series(ax, r_shift, "o", colorShifted, f"{label} shifted - HITRAN", alpha=0.85)
 
-            add_offset_stats_box(ax, "original", good_offsets(r_orig), y_pos=0.98, color=COLOR_SOXS)
-            add_offset_stats_box(ax, "shifted", good_offsets(r_shift), y_pos=0.88, color=COLOR_SOXS_SHIFTED)
+            add_offset_stats_box(ax, "original", good_offsets(r_orig), y_pos=0.98, color=colorOriginal)
+            add_offset_stats_box(ax, "shifted", good_offsets(r_shift), y_pos=0.88, color=colorShifted)
 
             ax.axhline(0.0, color="black", ls="--", lw=0.7)
 
@@ -1238,33 +1493,42 @@ def plot_offset_grid(all_results):
         axes[0].legend(fontsize=7, loc="best")
 
         fig.suptitle(
-            "SOXS telluric-line wavelength offsets w.r.t. HITRAN",
+            f"{label} telluric-line wavelength offsets w.r.t. HITRAN",
             fontsize=13,
         )
 
         fig.tight_layout()
 
         if SAVE_FIG:
-            out = OUTDIR / f"{OUTFILE_PREFIX}_page{page:02d}.png"
+            out = OUTDIR / f"{prefix}_page{page:02d}.png"
             fig.savefig(out, dpi=200)
-            print(f"[SAVED] {out}")
+            log_detail(f"saved {out}")
+            written.append(out)
 
         if SHOW_FIG:
             plt.show()
         else:
             plt.close(fig)
 
+    return written
 
-def plot_summary_offset_vs_wavelength(all_results):
-    # PLOT ALL OFFSETS (TOP) AND SOXS-MINUS-XSHOOTER DIFFERENTIALS (BOTTOM) IN ONE SUMMARY FIGURE.
+
+def plot_summary_offset_vs_wavelength(all_results: list, instrument: str = "SOXS", prefix: str | None = None) -> list:
+    # PLOT ALL OFFSETS (TOP) AND MINUS-XSHOOTER-MEDIAN DIFFERENTIALS (BOTTOM) IN ONE SUMMARY FIGURE; RETURN THE PATHS WRITTEN.
+    # FOR X-SHOOTER THE RESULTS CARRY DIFFERENTIALS AGAINST THE SHIFTED X-SHOOTER MEDIAN
+    # (SEE REBASE_DIFFERENTIALS_ON_SHIFTED_MEDIAN), SO THE LOWER PANEL SHOWS THE SCATTER BETWEEN SPECTRA.
+    prefix = OUTFILE_PREFIX if prefix is None else prefix
+    label = INSTRUMENT_STYLE[instrument]["label"]
+    colorOriginal, colorShifted = INSTRUMENT_STYLE[instrument]["colors"]
     apply_plot_style()
+    written = []
 
     fig, (ax, axDiff) = plt.subplots(2, 1, figsize=(13, 9), sharex=True)
 
     # OVERPLOT THE ORIGINAL AND SHIFTED MEASUREMENTS.
     for res in all_results:
-        plot_offsets_series(ax, res["results_original"], "x", COLOR_SOXS, None, alpha=0.35, linestyle="none")
-        plot_offsets_series(ax, res["results_shifted"], "o", COLOR_SOXS_SHIFTED, None, alpha=0.45, linestyle="none")
+        plot_offsets_series(ax, res["results_original"], "x", colorOriginal, None, alpha=0.35, linestyle="none")
+        plot_offsets_series(ax, res["results_shifted"], "o", colorShifted, None, alpha=0.45, linestyle="none")
 
         shifted = res["results_shifted"]
         good = good_mask(shifted)
@@ -1274,7 +1538,7 @@ def plot_summary_offset_vs_wavelength(all_results):
             marker="o",
             linestyle="none",
             ms=3,
-            color=COLOR_SOXS_SHIFTED,
+            color=colorShifted,
             alpha=0.45,
         )
 
@@ -1283,15 +1547,15 @@ def plot_summary_offset_vs_wavelength(all_results):
 
     # BUILD A CLEAN LEGEND WITH PROXY ARTISTS.
     handles = [
-        plt.Line2D([], [], color=COLOR_SOXS, marker="x", ls="none", label="SOXS original"),
-        plt.Line2D([], [], color=COLOR_SOXS_SHIFTED, marker="o", ls="none", label="SOXS shifted"),
+        Line2D([], [], color=colorOriginal, marker="x", ls="none", label=f"{label} original"),
+        Line2D([], [], color=colorShifted, marker="o", ls="none", label=f"{label} shifted"),
     ]
 
     ax.legend(handles=handles, frameon=False)
     ax.set_ylabel("Measured minimum − HITRAN [nm]")
-    ax.set_title("SOXS telluric-line offsets")
+    ax.set_title(f"{label} telluric-line offsets")
     axDiff.set_xlabel("HITRAN air wavelength [nm]")
-    axDiff.set_ylabel("Shifted SOXS − X-shooter median [nm]")
+    axDiff.set_ylabel(f"Shifted {label} − X-shooter median [nm]")
     axDiff.set_title("Differential offsets (validated lines)")
 
     for a in (ax, axDiff):
@@ -1305,14 +1569,17 @@ def plot_summary_offset_vs_wavelength(all_results):
 
     if SAVE_FIG:
         OUTDIR.mkdir(parents=True, exist_ok=True)
-        out = OUTDIR / f"{OUTFILE_PREFIX}_summary.png"
+        out = OUTDIR / f"{prefix}_summary.png"
         fig.savefig(out, dpi=200)
-        print(f"[SAVED] {out}")
+        log_detail(f"saved {out}")
+        written.append(out)
 
     if SHOW_FIG:
         plt.show()
     else:
         plt.close(fig)
+
+    return written
 
 
 def show_spectra_and_reference_line(soxs_spectra, xsh_spectra, tell_nm_air, plot=True):
@@ -1415,22 +1682,131 @@ def show_spectra_and_reference_line(soxs_spectra, xsh_spectra, tell_nm_air, plot
 # =========================
 # DIAGNOSTIC CUTOUTS
 # =========================
+def cutout_sideband_points(
+    wave_nm,
+    flux,
+    row: dict,
+    line_sigma_nm: float = DEFAULT_LINE_SIGMA_NM,
+    mask_lines_nm: np.ndarray | None = None,
+    mask_offset_nm: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    # THE SIDEBAND PIXELS (OFFSET FROM THE MINIMUM, FLUX) THE MEASUREMENT USED FOR THIS ROW; EMPTY WITHOUT A MINIMUM.
+    if not np.isfinite(row["wmin_nm"]):
+        return np.array([]), np.array([])
+
+    return sideband_points_at_minimum(
+        wave_nm,
+        flux,
+        row["wmin_nm"],
+        CORE_SIGMA_FACTOR * line_sigma_nm,
+        SIDEBAND_WIDTH_NM,
+        neighbour_lines(row["line_nm"], mask_lines_nm, mask_offset_nm),
+        NEIGHBOUR_MASK_SIGMA_FACTOR * line_sigma_nm,
+    )
+
+
+def cutout_status(row: dict) -> str:
+    # "rejected", "clipped" OR "accepted"; A REJECTED LINE IS NEVER REPORTED AS CLIPPED.
+    if not row["ok"]:
+        return "rejected"
+    return "clipped" if row["clipped"] else "accepted"
+
+
 def plot_line_cutout(
-    ax, wave_nm: np.ndarray, flux: np.ndarray, row: dict, half_window_nm: float = SEARCH_HALF_WINDOW_NM
+    ax,
+    wave_nm: np.ndarray,
+    flux: np.ndarray,
+    row: dict,
+    half_window_nm: float = SEARCH_HALF_WINDOW_NM,
+    line_sigma_nm: float = DEFAULT_LINE_SIGMA_NM,
+    mask_lines_nm: np.ndarray | None = None,
+    mask_offset_nm: float = 0.0,
 ) -> None:
-    # DRAW THE LOCAL FLUX AROUND ONE LINE WITH THE MEASURED MINIMUM AND THE REJECTION REASON.
-    near = np.abs(wave_nm - row["line_nm"]) <= half_window_nm
-    ax.plot(wave_nm[near], flux[near], "o-", ms=3, lw=1, color="tab:blue")
-    ax.axvline(row["line_nm"], color="tab:orange", ls="--", lw=1)
+    # DRAW THE FLUX AROUND ONE LINE WITH THE MINIMUM, THE CONTINUUM, THE SIDEBAND POINTS AND THE CORE.
+    coreHalfWidth = CORE_SIGMA_FACTOR * line_sigma_nm
+    offset = row["offset_nm"] if np.isfinite(row["offset_nm"]) else 0.0
+    halfWidth = max(half_window_nm, abs(offset) + coreHalfWidth + SIDEBAND_WIDTH_NM)
+
+    statusKey = cutout_status(row)
+    statusColor = CUTOUT_STATUS_COLORS[statusKey]
+    for spine in ax.spines.values():
+        spine.set_edgecolor(statusColor)
+        spine.set_linewidth(CUTOUT_BORDER_WIDTH)
+
+    near = np.abs(wave_nm - row["line_nm"]) <= halfWidth
+    ax.plot(wave_nm[near], flux[near], "o-", ms=3, lw=1, color=CUTOUT_FLUX_COLOR)
+    ax.axvline(row["line_nm"], color=CUTOUT_HITRAN_COLOR, ls="--", lw=1)
 
     if np.isfinite(row["wmin_nm"]):
-        color = "tab:green" if row["ok"] else "tab:red"
-        ax.plot(row["wmin_nm"], np.interp(row["wmin_nm"], wave_nm[near], flux[near]), "x", ms=8, mew=2, color=color)
+        draw_cutout_measurement(ax, wave_nm, flux, row, coreHalfWidth, line_sigma_nm, mask_lines_nm, mask_offset_nm)
+        ax.plot(row["wmin_nm"], np.interp(row["wmin_nm"], wave_nm[near], flux[near]), "x", ms=8, mew=2, color=statusColor)
 
-    status = row["reason"] if not row["ok"] else "clipped"
+    ax.set_xlim(row["line_nm"] - halfWidth, row["line_nm"] + halfWidth)
+    status = {"rejected": row["reason"], "clipped": "clipped", "accepted": "ok"}[statusKey]
     detail = f"offset={row['offset_nm']:+.3f} depth={row['depth']:.2f} ratio={row['core_ratio']:.2f}"
     ax.set_title(f"{row['line_nm']:.3f} nm: {status}\n{detail}", fontsize=7)
     format_axes_no_scientific(ax)
+
+
+def draw_cutout_measurement(
+    ax,
+    wave_nm,
+    flux,
+    row: dict,
+    core_half_width_nm: float,
+    line_sigma_nm: float,
+    mask_lines_nm: np.ndarray | None,
+    mask_offset_nm: float,
+) -> None:
+    # SHADE THE CORE, MARK THE SIDEBAND PIXELS USED, AND DRAW THE CONTINUUM ACROSS THE SIDEBAND EXTENT.
+    wmin = row["wmin_nm"]
+    reach = core_half_width_nm + SIDEBAND_WIDTH_NM
+    ax.axvspan(wmin - core_half_width_nm, wmin + core_half_width_nm, color=CUTOUT_CORE_COLOR, alpha=0.2, lw=0)
+
+    x, y = cutout_sideband_points(wave_nm, flux, row, line_sigma_nm, mask_lines_nm, mask_offset_nm)
+    ax.plot(wmin + x, y, "s", ms=4, mfc="none", mec=CUTOUT_SIDEBAND_COLOR, mew=1)
+
+    if np.isfinite(row["continuum"]):
+        ax.plot([wmin - reach, wmin + reach], [row["continuum"]] * 2, "-", lw=1.2, color=CUTOUT_CONTINUUM_COLOR)
+
+
+def add_cutout_legend(fig: Figure) -> None:
+    # ONE FIGURE-LEVEL LEGEND EXPLAINING EVERY CUTOUT ELEMENT.
+    handles = [
+        Line2D([], [], marker="o", ms=3, lw=1, color=CUTOUT_FLUX_COLOR, label="Flux samples"),
+        Line2D([], [], ls="--", lw=1, color=CUTOUT_HITRAN_COLOR, label="HITRAN line"),
+        *[
+            Line2D([], [], marker="x", ls="none", ms=8, mew=2, color=color, label=f"{status.capitalize()}: minimum and border")
+            for status, color in CUTOUT_STATUS_COLORS.items()
+        ],
+        Line2D([], [], lw=1.2, color=CUTOUT_CONTINUUM_COLOR, label="Continuum"),
+        Line2D([], [], marker="s", ls="none", ms=4, mfc="none", mec=CUTOUT_SIDEBAND_COLOR, label="Sideband points used"),
+        Patch(color=CUTOUT_CORE_COLOR, alpha=0.2, label="Core region"),
+    ]
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=7, frameon=False)
+
+
+def build_cutout_page(
+    wave_nm,
+    flux,
+    rows: list,
+    nRows: int,
+    nCols: int,
+    half_window_nm: float = SEARCH_HALF_WINDOW_NM,
+    line_sigma_nm: float = DEFAULT_LINE_SIGMA_NM,
+    mask_lines_nm: np.ndarray | None = None,
+    mask_offset_nm: float = 0.0,
+):
+    # ONE PAGE OF CUTOUT PANELS WITH A SINGLE LEGEND; THE CALLER SAVES AND CLOSES THE FIGURE.
+    fig, axes = make_axes_grid(nRows, nCols)
+    for ax, row in zip(axes, rows):
+        plot_line_cutout(ax, wave_nm, flux, row, half_window_nm, line_sigma_nm, mask_lines_nm, mask_offset_nm)
+    for ax in axes[len(rows) :]:
+        ax.axis("off")
+
+    add_cutout_legend(fig)
+    fig.tight_layout(rect=(0, CUTOUT_LEGEND_SPACE, 1, 1))
+    return fig
 
 
 def write_diagnostic_cutouts(
@@ -1440,15 +1816,18 @@ def write_diagnostic_cutouts(
     path: Path,
     half_window_nm: float = SEARCH_HALF_WINDOW_NM,
     panels_per_page: int = PANELS_PER_FIG,
+    line_sigma_nm: float = DEFAULT_LINE_SIGMA_NM,
+    mask_lines_nm: np.ndarray | None = None,
+    mask_offset_nm: float = 0.0,
 ) -> int:
-    # WRITE A MULTI-PAGE PDF OF CUTOUTS FOR REJECTED AND CLIPPED LINES; RETURN THE PANEL COUNT.
+    # WRITE A MULTI-PAGE PDF OF CUTOUTS FOR EVERY LINE IN LINE ORDER; RETURN THE PANEL COUNT.
     wave_nm = np.asarray(wave_nm, dtype=float)
     flux = np.asarray(flux, dtype=float)
 
     # LINES WITH NO SAMPLES IN THE WINDOW HAVE NOTHING TO SHOW.
-    flagged = df.loc[(~df["ok"].astype(bool) | df["clipped"].astype(bool)) & (df["reason"] != "too_few_points")]
+    shown = df.loc[df["reason"] != "too_few_points"].sort_values("line_nm", kind="stable")
 
-    if flagged.empty:
+    if shown.empty:
         return 0
 
     apply_plot_style()
@@ -1457,18 +1836,15 @@ def write_diagnostic_cutouts(
     path.parent.mkdir(parents=True, exist_ok=True)
 
     with PdfPages(path) as pdf:
-        for _, pageRows in chunks(list(flagged.to_dict("records")), panels_per_page):
-            fig, axes = make_axes_grid(nRows, nCols)
-            for ax, row in zip(axes, pageRows):
-                plot_line_cutout(ax, wave_nm, flux, row, half_window_nm)
-            for ax in axes[len(pageRows) :]:
-                ax.axis("off")
-            fig.tight_layout()
+        for _, pageRows in chunks(list(shown.to_dict("records")), panels_per_page):
+            fig = build_cutout_page(
+                wave_nm, flux, pageRows, nRows, nCols, half_window_nm, line_sigma_nm, mask_lines_nm, mask_offset_nm
+            )
             pdf.savefig(fig)
             plt.close(fig)
 
-    print(f"[SAVED] {path}")
-    return len(flagged)
+    log_detail(f"saved {path}")
+    return len(shown)
 
 
 # =========================
@@ -1545,14 +1921,28 @@ def build_failed_row(instrument: str, failure: dict) -> dict:
     }
 
 
-def write_tables(lines_table: pd.DataFrame, summary_table: pd.DataFrame, validation: pd.DataFrame) -> None:
-    # WRITE THE LINES, SUMMARY AND REFERENCE-LINE VALIDATION CSVS.
+def write_tables(
+    lines_table: pd.DataFrame,
+    summary_table: pd.DataFrame,
+    validation: pd.DataFrame | None = None,
+    prefix: str | None = None,
+) -> list:
+    # WRITE THE LINES AND SUMMARY CSVS, AND THE REFERENCE-LINE VALIDATION CSV WHEN GIVEN; RETURN THE PATHS WRITTEN.
+    prefix = OUTFILE_PREFIX if prefix is None else prefix
     OUTDIR.mkdir(parents=True, exist_ok=True)
 
-    for suffix, table in (("lines", lines_table), ("summary", summary_table), ("reference_lines", validation)):
-        out = OUTDIR / f"{OUTFILE_PREFIX}_{suffix}.csv"
+    tables = [("lines", lines_table), ("summary", summary_table)]
+    if validation is not None:
+        tables.append(("reference_lines", validation))
+
+    written = []
+    for suffix, table in tables:
+        out = OUTDIR / f"{prefix}_{suffix}.csv"
         table.to_csv(out, index=False)
-        print(f"[SAVED] {out}")
+        log_detail(f"saved {out}")
+        written.append(out)
+
+    return written
 
 
 # =========================
@@ -1570,17 +1960,19 @@ def assemble_tables(
     failures: list | None = None,
     xsh_sigmas: list | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    # BUILD THE LINES AND SUMMARY TABLES FOR SOXS (ORIGINAL AND SHIFTED), X-SHOOTER (CONTROL) AND FAILED FILES.
+    # BUILD THE LINES AND SUMMARY TABLES FOR THE ANALYSED SPECTRA (ORIGINAL AND SHIFTED),
+    # THE X-SHOOTER VALIDATION MEASUREMENTS (CONTROL) AND FAILED FILES.
     lines, summary = [], []
 
     for res in all_results:
         original, shifted = res["results_original"], res["results_shifted"]
-        lines.append(build_lines_table(res["name"], "SOXS", "original", original, res["differential_original"]))
-        lines.append(build_lines_table(res["name"], "SOXS", "shifted", shifted, res["differential_shifted"]))
+        instrument = res["instrument"]
+        lines.append(build_lines_table(res["name"], instrument, "original", original, res["differential_original"]))
+        lines.append(build_lines_table(res["name"], instrument, "shifted", shifted, res["differential_shifted"]))
         summary.append(
             build_summary_row(
                 res["name"],
-                "SOXS",
+                instrument,
                 original,
                 shifted,
                 res["shift_info"],
@@ -1597,98 +1989,163 @@ def assemble_tables(
 
     summary.extend(build_failed_row(f["instrument"], f) for f in failures or [])
 
+    # A RUN WHERE EVERY SPECTRUM FAILED HAS NO LINE ROWS, ONLY FAILED SUMMARY ROWS.
+    if not lines:
+        emptyColumns = ["spectrum", "instrument", "version", *LINES_TABLE_COLUMNS, "differential_nm"]
+        return pd.DataFrame(columns=emptyColumns), pd.DataFrame(summary)
+
     return pd.concat(lines, ignore_index=True), pd.DataFrame(summary)
 
 
-def print_report(
-    all_results: list, xsh_results: list, validation: pd.DataFrame, failures: list, xsh_sigmas: list | None = None
-) -> None:
-    # PRINT THE X-SHOOTER CONTROL STATS, VALIDATION COUNTS, FAILED FILES AND PER-SPECTRUM SOXS RESULTS.
+def print_settings_header() -> None:
+    # PRINT THE SETTINGS THAT DEFINE THIS RUN, SO THE LOG RECORDS WHAT WAS ANALYSED.
+    slitCut = "none" if MAX_SLIT_WIDTH_ARCSEC is None else f"<= {MAX_SLIT_WIDTH_ARCSEC} arcsec"
+    print("SOXS NIR telluric wavelength offsets")
+    print(f"  SOXS data:      {SOXS_ROOT}")
+    print(f"  SOXS targets:   {', '.join(SOXS_MATCH_STRING)} (slit {slitCut})")
+    print(f"  X-shooter data: {XSHOOTER_ROOT} ({XSHOOTER_MATCH_STRING}, max {MAX_XSHOOTER_FILES} files)")
+    print(f"  Line list:      {TELL_FILE}")
+    print(f"  Output:         {OUTDIR}")
+
+
+def print_validation_report(validation: pd.DataFrame, xsh_results: list, xsh_sigmas: list | None = None) -> None:
+    # PRINT THE VALIDATION COUNT, THE X-SHOOTER CONTROL STATS AND THE X-SHOOTER LINE WIDTH.
     if validation["validation_available"].all():
         nValid = int(validation["is_valid"].sum())
-        print(f"\n{nValid} of {len(validation)} HITRAN lines validated against X-shooter.")
+        print(f"  {nValid} of {len(validation)} HITRAN lines validated")
     else:
         print(
-            f"\nWARNING: only {len(xsh_results)} usable X-shooter spectra (need {MIN_XSH_SPECTRA}). "
-            "Line validation unavailable: measuring all HITRAN lines and skipping the differential."
+            f"  ! Only {len(xsh_results)} usable X-shooter spectra (need {MIN_XSH_SPECTRA}). "
+            "Validation unavailable: all HITRAN lines are measured and the differential is skipped."
         )
 
     if xsh_results:
         control = robust_stats(np.concatenate([good_offsets(df) for df in xsh_results]))
         print(
-            f"X-shooter control (all lines): N={control['n']}, "
-            f"median={control['median']:+.4f} nm, σ={control['sigma']:.4f} nm"
+            f"  X-shooter control offsets: median {control['median']:+.4f} nm, "
+            f"σ {control['sigma']:.4f} nm (N={control['n']})"
         )
 
     if xsh_sigmas:
         widths = [info["sigma_nm"] for info in xsh_sigmas]
-        print(f"X-shooter line sigma: median={np.median(widths):.3f} nm (range {min(widths):.3f} to {max(widths):.3f})")
+        print(f"  X-shooter line σ: median {np.median(widths):.3f} nm (range {min(widths):.3f} to {max(widths):.3f})")
 
-    if failures:
-        print(f"\n=== {len(failures)} FAILED FILES ===")
-        for failure in failures:
-            print(f"{failure['instrument']}: {failure['file']}  {failure['error']}")
 
-    print("\n=== SOXS GLOBAL SHIFTS ===")
-    for res in all_results:
+def print_shift_report(all_results: list) -> None:
+    # PRINT ONE TABLE ROW PER SPECTRUM (GLOBAL SHIFT AND OFFSET STATS), THEN THE MEDIAN AND SPREAD OF THE SHIFTS.
+    if not all_results:
+        return
+
+    names = trim_common_suffix([res["name"] for res in all_results])
+    nameWidth = max(len("spectrum"), *(len(name) for name in names))
+    pad = " " * (nameWidth + 2)
+
+    print(f"  {pad}{'':16}  {'line':>6}  {'':>5}  {'global':>8}  {'':>4}  {'original':^16}  {'after shift':^16}")
+    print(
+        f"  {'spectrum':<{nameWidth}}  {'date':<16}  {'σ':>6}  {'fits':>5}  {'shift':>8}  {'N':>4}  "
+        f"{'median':>8}  {'σ':>6}  {'median':>8}  {'σ':>6}"
+    )
+    for name, res in zip(names, all_results):
         orig = robust_stats(good_offsets(res["results_original"]))
         shifted = robust_stats(good_offsets(res["results_shifted"]))
         print(
-            f"{res['date']}  sigma={res['sigma_info']['sigma_nm']:.3f} ({res['sigma_info']['n_fits']} fits)  "
-            f"shift={res['shift_nm']:+.4f} nm  N={res['shift_info']['n_lines']}  "
-            f"original: med={orig['median']:+.4f} σ={orig['sigma']:.4f}  "
-            f"shifted: med={shifted['median']:+.4f} σ={shifted['sigma']:.4f}  {res['name']}"
+            f"  {name:<{nameWidth}}  {str(res['date'])[:16]:<16}  {res['sigma_info']['sigma_nm']:6.3f}  "
+            f"{res['sigma_info']['n_fits']:5d}  {res['shift_nm']:+8.4f}  {res['shift_info']['n_lines']:4d}  "
+            f"{orig['median']:+8.4f}  {orig['sigma']:6.4f}  {shifted['median']:+8.4f}  {shifted['sigma']:6.4f}"
         )
 
     shifts = [res["shift_nm"] for res in all_results]
-    if shifts:
-        print(f"\nMedian shift: {np.median(shifts):+.4f} nm, Standard deviation: {np.std(shifts):.4f} nm")
+    print(f"  All values in nm. Median global shift {np.median(shifts):+.4f} nm, std {np.std(shifts):.4f} nm")
+
+
+def print_failures(failures: list) -> None:
+    # LIST EVERY FILE THAT FAILED TO LOAD OR TO GIVE A GLOBAL SHIFT.
+    if not failures:
+        return
+
+    print(f"\n{len(failures)} failed file(s):")
+    for failure in failures:
+        print(f"  {failure['instrument']} {failure['file']}: {failure['error']}")
+
+
+def write_instrument_plots(results: list, instrument: str, prefix: str) -> list:
+    # WRITE THE CUTOUTS PDF (FIRST SPECTRUM), THE GRID PAGES AND THE SUMMARY FIGURE OF ONE INSTRUMENT; RETURN THE PATHS WRITTEN.
+    written = []
+    if DIAGNOSTIC_CUTOUTS:
+        first = results[0]
+        cutoutPath = OUTDIR / f"{prefix}_cutouts.pdf"
+        nPanels = write_diagnostic_cutouts(
+            first["wave"],
+            first["flux"],
+            first["results_original"],
+            cutoutPath,
+            line_sigma_nm=first["sigma_info"]["sigma_nm"],
+            mask_lines_nm=first["all_lines_nm"],
+            mask_offset_nm=-first["shift_nm"],
+        )
+        if nPanels:
+            written.append(cutoutPath)
+
+    written.extend(plot_offset_grid(results, instrument, prefix))
+    written.extend(plot_summary_offset_vs_wavelength(results, instrument, prefix))
+    return written
 
 
 def main() -> None:
-    # LOAD THE HITRAN LINE LIST AND THE INPUT SPECTRA.
+    print_settings_header()
+
+    log_step(1, "Loading the line list and spectra")
     tell_nm_air = load_hitran_air_nm(TELL_FILE)
-    print(f"Loaded {tell_nm_air.size} HITRAN air lines.")
-
-    print("Searching SOXS spectra...")
+    print(f"  HITRAN: {tell_nm_air.size} lines (air wavelengths)")
     soxs, soxsFailures = find_soxs_spectra()
-
-    print("Searching XSHOOTER spectra...")
     xshooter, xshFailures = find_xshooter_spectra()
-
-    print(f"Found {len(soxs)} SOXS spectra.")
-    print(f"Found {len(xshooter)} XSHOOTER spectra.")
 
     if SHOW_FIG:
         show_spectra_and_reference_line(soxs, xshooter, tell_nm_air, plot=True)
 
     # VALIDATE THE LINE LIST AGAINST THE X-SHOOTER REFERENCE SPECTRA.
+    log_step(2, "Validating HITRAN lines against X-shooter")
     xsh_results, xsh_sigmas = measure_spectra(xshooter, tell_nm_air)
     validation = validate_reference_lines(xsh_results, tell_nm_air)
     measurement_lines = select_measurement_lines(validation)
+    print_validation_report(validation, xsh_results, xsh_sigmas)
 
     # MEASURE ALL LINE OFFSETS AND GLOBAL SHIFTS FOR EACH SOXS SPECTRUM.
-    print("\nMeasuring offsets for HITRAN lines...")
+    log_step(3, f"Measuring SOXS offsets on {len(measurement_lines)} lines")
     all_results, analysisFailures = build_analysis_results(soxs, measurement_lines, validation, tell_nm_air)
     failures = soxsFailures + xshFailures + analysisFailures
-    print_report(all_results, xsh_results, validation, failures, xsh_sigmas)
+    print_shift_report(all_results)
 
-    if not all_results:
-        print("No results to plot.")
-        return
+    # NO SOXS RESULT (E.G. EVERY SPECTRUM CUT BY THE SLIT FILTER) STILL LEAVES THE X-SHOOTER PASS TO RUN.
+    written = []
+    if all_results:
+        lines_table, summary_table = assemble_tables(all_results, xshooter, xsh_results, failures, xsh_sigmas)
+        written.extend(write_tables(lines_table, summary_table, validation))
+        written.extend(write_instrument_plots(all_results, "SOXS", OUTFILE_PREFIX))
+    else:
+        print("  No SOXS spectrum gave a result: no SOXS tables or plots written.")
 
-    lines_table, summary_table = assemble_tables(all_results, xshooter, xsh_results, failures, xsh_sigmas)
-    write_tables(lines_table, summary_table, validation)
+    # REPEAT THE SAME ANALYSIS, TABLES AND PLOTS FOR THE X-SHOOTER SPECTRA ON THE SAME MEASUREMENT LINES.
+    log_step(4, "Measuring X-shooter offsets (control)")
+    xshAnalysis, xshAnalysisFailures = build_analysis_results(
+        xshooter, measurement_lines, validation, tell_nm_air, instrument="XSHOOTER"
+    )
+    xshAnalysis = rebase_differentials_on_shifted_median(xshAnalysis, measurement_lines)
+    print_shift_report(xshAnalysis)
 
-    if DIAGNOSTIC_CUTOUTS:
-        first = all_results[0]
-        cutoutPath = OUTDIR / f"{OUTFILE_PREFIX}_cutouts.pdf"
-        write_diagnostic_cutouts(first["wave"], first["flux"], first["results_original"], cutoutPath)
+    # THE X-SHOOTER SUMMARY ALSO LISTS THE FILES THAT FAILED TO LOAD, SO EVERY SELECTED FILE IS ACCOUNTED FOR.
+    xshAllFailures = xshFailures + xshAnalysisFailures
+    if xshAnalysis or xshAllFailures:
+        xshLines, xshSummary = assemble_tables(xshAnalysis, [], [], xshAllFailures)
+        written.extend(write_tables(xshLines, xshSummary, prefix=XSH_OUTFILE_PREFIX))
 
-    plot_offset_grid(all_results)
-    plot_summary_offset_vs_wavelength(all_results)
+    if xshAnalysis:
+        written.extend(write_instrument_plots(xshAnalysis, "XSHOOTER", XSH_OUTFILE_PREFIX))
+    else:
+        print("  No X-shooter spectrum gave a result: no X-shooter plots written.")
 
-    print("Done.")
+    print_failures(failures + xshAnalysisFailures)
+    print(f"\nWrote {len(written)} file{'' if len(written) == 1 else 's'} to {OUTDIR}")
 
 
 if __name__ == "__main__":

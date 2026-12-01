@@ -2,6 +2,8 @@ import re
 import warnings
 from pathlib import Path
 
+import matplotlib.colors as mcolors
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -92,6 +94,127 @@ def test_keeps_too_few_points_reason_when_parabola_refine_enabled():
     result = m.find_local_minimum_near_line(wave, flux, 1730.06, parabola_refine=True)
 
     assert result["reason"] == "too_few_points"
+
+
+COARSE_STEP_NM = 0.085
+FINE_STEP_NM = 0.01
+
+
+def test_accepts_line_when_coarse_sampling_leaves_fixed_window_short_of_points():
+    line = 1900.0
+    wave = np.arange(1890.0, 1910.0, COARSE_STEP_NM)
+    flux = 1.0 - 0.5 * np.exp(-0.5 * ((wave - (line + 0.02)) / 0.1) ** 2)
+
+    result = m.find_local_minimum_near_line(wave, flux, line, half_window_nm=m.REFINE_HALF_WINDOW_NM)
+
+    assert result["reason"] == "ok"
+    assert result["offset_nm"] == pytest.approx(0.02, abs=0.03)
+
+
+def test_fine_sampling_keeps_fixed_window_so_distant_line_is_only_an_edge_minimum():
+    line = 1900.0
+    wave = np.arange(1890.0, 1910.0, FINE_STEP_NM)
+    flux = 1.0 - 0.5 * np.exp(-0.5 * ((wave - (line + 0.35)) / 0.03) ** 2)
+
+    result = m.find_local_minimum_near_line(wave, flux, line, half_window_nm=m.REFINE_HALF_WINDOW_NM)
+
+    assert result["reason"] == "edge_minimum"
+
+
+def test_returns_too_few_points_when_only_two_samples_lie_near_line():
+    wave = np.array([1900.0, 1900.085])
+    flux = np.array([1.0, 0.5])
+
+    result = m.find_local_minimum_near_line(wave, flux, 1900.04, half_window_nm=m.REFINE_HALF_WINDOW_NM)
+
+    assert result["reason"] == "too_few_points"
+
+
+def test_widening_is_capped_at_max_offset_so_a_deeper_contaminant_beyond_it_is_ignored():
+    line = 1900.0
+    wave = 1900.03 + 0.12 * np.arange(-100, 100)
+    flux = (
+        1.0
+        - 0.4 * np.exp(-0.5 * ((wave - line) / 0.06) ** 2)
+        - 0.7 * np.exp(-0.5 * ((wave - (line - 0.33)) / 0.06) ** 2)
+    )
+
+    result = m.find_local_minimum_near_line(wave, flux, line, half_window_nm=0.15, max_offset_nm=0.3)
+
+    assert result["reason"] == "ok"
+    assert abs(result["offset_nm"]) < 0.05
+
+
+def test_widening_never_shrinks_a_caller_window_larger_than_max_offset():
+    line = 1900.0
+    wave = np.arange(1890.0, 1910.0, FINE_STEP_NM)
+    flux = 1.0 - 0.5 * np.exp(-0.5 * ((wave - (line + 0.35)) / 0.03) ** 2)
+
+    result = m.find_local_minimum_near_line(wave, flux, line, half_window_nm=0.5, max_offset_nm=0.25)
+
+    assert result["offset_nm"] == pytest.approx(0.35, abs=0.02)
+
+
+# =========================
+# local_pixel_step
+# =========================
+def test_local_pixel_step_returns_sampling_step_near_line():
+    wave = np.arange(1890.0, 1910.0, COARSE_STEP_NM)
+
+    step = m.local_pixel_step(wave, 1900.0)
+
+    assert step == pytest.approx(COARSE_STEP_NM)
+
+
+def test_local_pixel_step_follows_wavelength_dependent_sampling():
+    wave = np.cumsum(np.linspace(0.045, 0.085, 2000)) + 1000.0
+
+    stepBlue = m.local_pixel_step(wave, wave[100])
+    stepRed = m.local_pixel_step(wave, wave[1900])
+
+    assert stepBlue < stepRed
+
+
+def test_local_pixel_step_ignores_nan_samples():
+    wave = np.arange(1890.0, 1910.0, COARSE_STEP_NM)
+    wave[100:103] = np.nan
+
+    step = m.local_pixel_step(wave, 1890.0 + 101 * COARSE_STEP_NM)
+
+    assert step == pytest.approx(COARSE_STEP_NM, rel=0.05)
+
+
+def test_local_pixel_step_is_nan_with_fewer_than_two_finite_samples():
+    wave = np.array([np.nan, 1900.0, np.nan])
+
+    assert np.isnan(m.local_pixel_step(wave, 1900.0))
+
+
+def test_local_pixel_step_uses_nearest_samples_when_line_is_outside_coverage():
+    wave = np.arange(1890.0, 1910.0, COARSE_STEP_NM)
+
+    assert m.local_pixel_step(wave, 2500.0) == pytest.approx(COARSE_STEP_NM)
+
+
+def test_local_pixel_step_ignores_duplicate_wavelengths():
+    wave = np.repeat(np.arange(1890.0, 1910.0, COARSE_STEP_NM), 2)
+
+    step = m.local_pixel_step(wave, 1900.0)
+
+    assert step == pytest.approx(COARSE_STEP_NM)
+
+
+def test_local_pixel_step_is_nan_when_all_wavelengths_are_identical():
+    wave = np.full(10, 1900.0)
+
+    assert np.isnan(m.local_pixel_step(wave, 1900.0))
+
+
+def test_local_pixel_step_is_independent_of_sample_order():
+    wave = np.arange(1890.0, 1910.0, COARSE_STEP_NM)
+    shuffled = wave[np.random.default_rng(5).permutation(wave.size)]
+
+    assert m.local_pixel_step(shuffled, 1900.0) == pytest.approx(m.local_pixel_step(wave, 1900.0))
 
 
 def test_flags_edge_minimum_when_lowest_sample_is_at_window_edge():
@@ -625,6 +748,19 @@ def test_global_shift_makes_shifted_offsets_centred_on_zero():
     assert np.nanmedian(df.loc[df["ok"], "offset_nm"]) == pytest.approx(0.0, abs=0.005)
 
 
+def test_global_shift_recovers_shift_at_coarse_sampling_with_a_shallow_neighbour():
+    lines = make_lines()
+    wave = np.arange(WAVE_RANGE_NM[0], WAVE_RANGE_NM[1], COARSE_STEP_NM)
+    wave, flux = make_spectrum(lines, offset=0.08, wave=wave)
+    contaminantAt = lines[len(lines) // 2] + 0.08 + 0.17
+    flux = flux - 0.2 * np.exp(-0.5 * ((wave - contaminantAt) / LINE_SIGMA_NM) ** 2)
+
+    result = m.derive_global_shift(wave, flux, lines)
+
+    assert result["shift_nm"] == pytest.approx(-0.08, abs=0.01)
+    assert result["n_lines"] >= 0.8 * lines.size
+
+
 def test_global_shift_raises_when_no_line_is_measurable():
     wave, flux = make_spectrum([], offset=0.0)
 
@@ -737,21 +873,207 @@ def test_write_diagnostic_cutouts_creates_multi_page_pdf(tmp_path):
 
     nPanels = m.write_diagnostic_cutouts(wave, flux, df, out, panels_per_page=4)
 
-    assert nPanels == int((~df["ok"] | df["clipped"]).sum())
+    assert nPanels == int((df["reason"] != "too_few_points").sum())
+    assert df["ok"].any() and (~df["ok"] | df["clipped"]).any()
     assert nPanels > 4
     assert len(re.findall(rb"/Type /Page(?!s)", out.read_bytes())) == int(np.ceil(nPanels / 4))
+
+
+@pytest.fixture(autouse=True)
+def close_figures():
+    yield
+    plt.close("all")
+
+
+def make_crowded_measurement(offset):
+    # PAIRS OF LINES 0.3 NM APART, MEASURED WITH THE NEIGHBOUR MASK THE SCRIPT USES.
+    lines = make_lines()
+    allLines = np.sort(np.concatenate([lines, lines + 0.3]))
+    wave, flux = make_spectrum(allLines, offset=offset, depth=0.4)
+    df = m.measure_offsets_for_spectrum(
+        wave, flux, lines, line_sigma_nm=LINE_SIGMA_NM, mask_lines_nm=allLines, mask_offset_nm=offset
+    )
+    return wave, flux, allLines, df
+
+
+@pytest.mark.parametrize("offset", [0.0, 0.08])
+def test_cutout_sideband_points_reproduce_the_measured_continuum(offset):
+    wave, flux, allLines, df = make_crowded_measurement(offset)
+    measured = df.loc[df["continuum"].notna()]
+    assert len(measured) > 5
+
+    for row in measured.to_dict("records"):
+        x, y = m.cutout_sideband_points(wave, flux, row, LINE_SIGMA_NM, allLines, offset)
+
+        assert m.sideband_continuum(x, y)[0] == pytest.approx(row["continuum"])
+
+
+def test_cutout_sideband_points_exclude_the_core_and_stay_within_the_sideband():
+    wave, flux, allLines, df = make_crowded_measurement(0.0)
+    row = df.loc[df["continuum"].notna()].iloc[0].to_dict()
+    coreHalfWidth = m.CORE_SIGMA_FACTOR * LINE_SIGMA_NM
+
+    x, _ = m.cutout_sideband_points(wave, flux, row, LINE_SIGMA_NM, allLines, 0.0)
+
+    assert x.size > 0
+    assert np.abs(x).min() > coreHalfWidth
+    assert np.abs(x).max() <= coreHalfWidth + m.SIDEBAND_WIDTH_NM
+
+
+def test_cutout_sideband_points_are_empty_when_the_minimum_is_not_finite():
+    wave, flux = make_spectrum([1730.013])
+    row = {"line_nm": 1730.013, "wmin_nm": np.nan}
+
+    x, y = m.cutout_sideband_points(wave, flux, row, LINE_SIGMA_NM, None, 0.0)
+
+    assert x.size == 0 and y.size == 0
+
+
+def test_cutout_panel_x_range_covers_the_sidebands():
+    wave, flux, allLines, df = make_crowded_measurement(0.0)
+    row = df.loc[df["continuum"].notna()].iloc[0].to_dict()
+    row["ok"], row["clipped"], row["reason"] = False, False, "too_shallow"
+    _fig, ax = plt.subplots()
+    coreHalfWidth = m.CORE_SIGMA_FACTOR * LINE_SIGMA_NM
+
+    m.plot_line_cutout(ax, wave, flux, row, line_sigma_nm=LINE_SIGMA_NM, mask_lines_nm=allLines)
+    lo, hi = ax.get_xlim()
+    assert lo <= row["wmin_nm"] - coreHalfWidth - m.SIDEBAND_WIDTH_NM
+    assert hi >= row["wmin_nm"] + coreHalfWidth + m.SIDEBAND_WIDTH_NM
+
+
+def test_cutout_panel_draws_continuum_sidebands_and_core():
+    wave, flux, allLines, df = make_crowded_measurement(0.0)
+    row = df.loc[df["continuum"].notna()].iloc[0].to_dict()
+    row["ok"], row["clipped"], row["reason"] = False, False, "too_shallow"
+    _fig, ax = plt.subplots()
+
+    m.plot_line_cutout(ax, wave, flux, row, line_sigma_nm=LINE_SIGMA_NM, mask_lines_nm=allLines)
+    levels = [np.asarray(line.get_ydata(), dtype=float) for line in ax.get_lines()]
+    nPatches = len(ax.patches)
+
+    assert any(len(y) == 2 and np.allclose(y, row["continuum"]) for y in levels)
+    assert nPatches == 1
+
+
+@pytest.mark.parametrize(
+    ("isOk", "isClipped", "expected"),
+    [(True, False, "ok"), (True, True, "clipped"), (False, False, "too_shallow"), (False, True, "too_shallow")],
+)
+def test_cutout_title_names_clipped_only_for_clipped_rows(isOk, isClipped, expected):
+    wave, flux, allLines, df = make_crowded_measurement(0.0)
+    row = df.loc[df["continuum"].notna()].iloc[0].to_dict()
+    row["ok"], row["clipped"], row["reason"] = isOk, isClipped, "too_shallow"
+    _, ax = plt.subplots()
+
+    m.plot_line_cutout(ax, wave, flux, row, line_sigma_nm=LINE_SIGMA_NM, mask_lines_nm=allLines)
+
+    assert ax.get_title().split("\n")[0].endswith(f": {expected}")
+
+
+def test_cutout_sideband_points_match_the_pipeline_continuum_at_coarse_sampling(tmp_path):
+    lines = make_lines()
+    allLines = np.sort(np.concatenate([lines, lines + 0.3]))
+    wave = np.arange(WAVE_RANGE_NM[0], WAVE_RANGE_NM[1], COARSE_STEP_NM)
+    wave, flux = make_spectrum(allLines, offset=0.08, depth=0.4, wave=wave)
+    soxs = [{"wave": wave, "flux": flux, "file": tmp_path / "soxs.fits", "date": "2026-01-01"}]
+    validation = m.validate_reference_lines([], lines)
+
+    results, failures = m.build_analysis_results(soxs, lines, validation, all_lines_nm=allLines)
+
+    assert failures == []
+    res = results[0]
+    assert res["shift_nm"] == pytest.approx(-0.08, abs=0.02)
+    measured = res["results_original"].loc[res["results_original"]["continuum"].notna()]
+    assert len(measured) > 5
+    for row in measured.to_dict("records"):
+        x, y = m.cutout_sideband_points(
+            res["wave"], res["flux"], row, res["sigma_info"]["sigma_nm"], res["all_lines_nm"], -res["shift_nm"]
+        )
+
+        assert m.sideband_continuum(x, y)[0] == pytest.approx(row["continuum"])
+
+
+def test_cutout_page_has_one_figure_legend_and_no_panel_legends():
+    wave, flux, allLines, df = make_crowded_measurement(0.0)
+    rows = df.loc[df["continuum"].notna()].head(3).to_dict("records")
+    for row in rows:
+        row["ok"], row["clipped"], row["reason"] = False, False, "too_shallow"
+
+    fig = m.build_cutout_page(wave, flux, rows, 2, 2, m.SEARCH_HALF_WINDOW_NM, LINE_SIGMA_NM, allLines, 0.0)
+    labels = [text.get_text() for text in fig.legends[0].get_texts()]
+    panelLegends = [ax.get_legend() for ax in fig.axes]
+
+    assert len(fig.legends) == 1
+    assert all(legend is None for legend in panelLegends)
+    for word in ("flux", "hitran", "accepted", "rejected", "clipped", "continuum", "sideband", "core"):
+        assert any(word in label.lower() for label in labels)
+    statusHandles = {h.get_label(): h for h in fig.legends[0].legend_handles if "border" in h.get_label()}
+    for status, color in m.CUTOUT_STATUS_COLORS.items():
+        handle = statusHandles[f"{status.capitalize()}: minimum and border"]
+        assert mcolors.to_rgba(handle.get_color()) == mcolors.to_rgba(color)
 
 
 def test_write_diagnostic_cutouts_skips_file_when_nothing_to_show(tmp_path):
     lines = make_lines()
     wave, flux = make_spectrum(lines, depth=0.5)
     df = m.add_clip_flags(m.measure_offsets_for_spectrum(wave, flux, lines))
-    df["ok"] = True
-    df["clipped"] = False
+    df["ok"] = False
+    df["reason"] = "too_few_points"
     out = tmp_path / "cutouts.pdf"
 
     assert m.write_diagnostic_cutouts(wave, flux, df, out) == 0
     assert not out.exists()
+
+
+def test_write_diagnostic_cutouts_shows_accepted_lines(tmp_path):
+    lines = make_lines()
+    wave, flux = make_spectrum(lines, depth=0.5)
+    df = m.add_clip_flags(m.measure_offsets_for_spectrum(wave, flux, lines))
+    df["ok"] = True
+    df["clipped"] = False
+    df["reason"] = "ok"
+    out = tmp_path / "cutouts.pdf"
+
+    assert m.write_diagnostic_cutouts(wave, flux, df, out) == len(df)
+    assert out.exists()
+
+
+def test_write_diagnostic_cutouts_orders_panels_by_line(tmp_path, monkeypatch):
+    lines = make_lines()
+    wave, flux = make_spectrum(lines, depth=0.5)
+    df = m.add_clip_flags(m.measure_offsets_for_spectrum(wave, flux, lines))
+    df.loc[df.index[0], "reason"] = "too_few_points"
+    shuffled = df.sample(frac=1.0, random_state=1)
+    pages = []
+    original = m.build_cutout_page
+    monkeypatch.setattr(m, "build_cutout_page", lambda w, f, rows, *a: pages.append(rows) or original(w, f, rows, *a))
+
+    m.write_diagnostic_cutouts(wave, flux, shuffled, tmp_path / "cutouts.pdf", panels_per_page=4)
+    shownLines = [row["line_nm"] for page in pages for row in page]
+
+    assert shownLines == sorted(df.loc[df["reason"] != "too_few_points", "line_nm"])
+
+
+@pytest.mark.parametrize(
+    ("isOk", "isClipped", "status"),
+    [(True, False, "accepted"), (True, True, "clipped"), (False, False, "rejected"), (False, True, "rejected")],
+)
+def test_cutout_panel_border_and_minimum_share_the_status_color(isOk, isClipped, status):
+    wave, flux, allLines, df = make_crowded_measurement(0.0)
+    row = df.loc[df["continuum"].notna()].iloc[0].to_dict()
+    row["ok"], row["clipped"], row["reason"] = isOk, isClipped, "ok" if isOk else "too_shallow"
+    _, ax = plt.subplots()
+    expected = mcolors.to_rgba(m.CUTOUT_STATUS_COLORS[status])
+
+    m.plot_line_cutout(ax, wave, flux, row, line_sigma_nm=LINE_SIGMA_NM, mask_lines_nm=allLines)
+    crosses = [line for line in ax.get_lines() if line.get_marker() == "x"]
+
+    for spine in ax.spines.values():
+        assert spine.get_edgecolor() == expected
+        assert spine.get_linewidth() == m.CUTOUT_BORDER_WIDTH
+    assert len(crosses) == 1 and mcolors.to_rgba(crosses[0].get_color()) == expected
+    assert ax.get_facecolor() == mcolors.to_rgba(plt.rcParams["axes.facecolor"])
 
 
 def test_build_summary_row_reports_shift_stats_and_reject_counts():
@@ -853,6 +1175,33 @@ def test_differential_is_nan_when_validation_unavailable(tmp_path):
     assert results[0]["differential_shifted"].isna().all()
 
 
+def test_results_keep_the_full_line_list_used_for_masking(tmp_path):
+    lines, _xsh, soxs = make_pipeline_inputs(tmp_path)
+    validation = m.validate_reference_lines([], lines)
+
+    results, _ = m.build_analysis_results(soxs, lines[:-1], validation, all_lines_nm=lines)
+
+    assert np.array_equal(results[0]["all_lines_nm"], lines)
+
+
+def test_instrument_plots_pass_sigma_and_neighbour_mask_to_the_cutouts(tmp_path, monkeypatch):
+    lines, _xsh, soxs = make_pipeline_inputs(tmp_path)
+    validation = m.validate_reference_lines([], lines)
+    results, _ = m.build_analysis_results(soxs, lines[:-1], validation, all_lines_nm=lines)
+    captured = {}
+    monkeypatch.setattr(m, "DIAGNOSTIC_CUTOUTS", True)
+    monkeypatch.setattr(m, "OUTDIR", tmp_path / "out")
+    monkeypatch.setattr(m, "write_diagnostic_cutouts", lambda *args, **kwargs: captured.update(kwargs) or 0)
+    monkeypatch.setattr(m, "plot_offset_grid", lambda *args, **kwargs: [])
+    monkeypatch.setattr(m, "plot_summary_offset_vs_wavelength", lambda *args, **kwargs: [])
+
+    m.write_instrument_plots(results, "SOXS", "TEST")
+
+    assert captured["line_sigma_nm"] == results[0]["sigma_info"]["sigma_nm"]
+    assert np.array_equal(captured["mask_lines_nm"], lines)
+    assert captured["mask_offset_nm"] == pytest.approx(-results[0]["shift_nm"])
+
+
 def test_pipeline_writes_lines_summary_and_reference_csvs(tmp_path, monkeypatch):
     lines, xsh, soxs = make_pipeline_inputs(tmp_path)
     xshResults, xshSigmas = m.measure_spectra(xsh, lines)
@@ -872,8 +1221,98 @@ def test_pipeline_writes_lines_summary_and_reference_csvs(tmp_path, monkeypatch)
     assert written.loc[written["instrument"] == "SOXS", "shift_nm"].iloc[0] == pytest.approx(-0.08, abs=0.01)
 
 
+def test_xshooter_analysis_derives_shift_and_names_spectra_by_folder(tmp_path):
+    lines, xsh, _soxs = make_pipeline_inputs(tmp_path)
+    shiftedXsh = [{**spec, "flux": make_spectrum(lines[:-1], offset=0.05, seed=i)[1], "date": "2020-01-01"}
+                  for i, spec in enumerate(xsh)]
+    validation = m.validate_reference_lines([], lines)
+
+    results, failures = m.build_analysis_results(shiftedXsh, lines[:-1], validation, instrument="XSHOOTER")
+
+    assert failures == []
+    assert [res["instrument"] for res in results] == ["XSHOOTER"] * 3
+    assert [res["name"] for res in results] == ["x0/x.fits", "x1/x.fits", "x2/x.fits"]
+    assert all(res["shift_nm"] == pytest.approx(-0.05, abs=0.01) for res in results)
+
+
+def test_xshooter_outputs_use_their_own_prefix_and_instrument_label(tmp_path, monkeypatch):
+    lines, xsh, _soxs = make_pipeline_inputs(tmp_path)
+    xsh = [{**spec, "date": "2020-01-01"} for spec in xsh]
+    validation = m.validate_reference_lines([], lines)
+    results, failures = m.build_analysis_results(xsh, lines[:-1], validation, instrument="XSHOOTER")
+    monkeypatch.setattr(m, "OUTDIR", tmp_path / "out")
+    monkeypatch.setattr(m, "SHOW_FIG", False)
+    monkeypatch.setattr(m, "SAVE_FIG", True)
+
+    linesTable, summaryTable = m.assemble_tables(results, [], [], failures)
+    m.write_tables(linesTable, summaryTable, prefix="XSH")
+    m.write_instrument_plots(results, "XSHOOTER", "XSH")
+
+    out = tmp_path / "out"
+    assert set(linesTable["instrument"]) == {"XSHOOTER"}
+    assert set(summaryTable["instrument"]) == {"XSHOOTER"}
+    assert (out / "XSH_lines.csv").exists()
+    assert (out / "XSH_summary.csv").exists()
+    assert not (out / "XSH_reference_lines.csv").exists()
+    assert (out / "XSH_page01.png").exists()
+    assert (out / "XSH_summary.png").exists()
+
+
+def test_xshooter_self_differential_uses_shifted_reference_so_common_shift_cancels(tmp_path):
+    lines, xsh, _soxs = make_pipeline_inputs(tmp_path)
+    shiftedXsh = [{**spec, "flux": make_spectrum(lines[:-1], offset=0.05, seed=i)[1]} for i, spec in enumerate(xsh)]
+    xshResults, _ = m.measure_spectra(shiftedXsh, lines)
+    validation = m.validate_reference_lines(xshResults, lines, max_offset_nm=0.1)
+    results, _ = m.build_analysis_results(shiftedXsh, lines[:-1], validation, instrument="XSHOOTER")
+
+    rebased = m.rebase_differentials_on_shifted_median(results, lines[:-1])
+
+    rawDiff = results[0]["differential_shifted"][m.good_mask(results[0]["results_shifted"])]
+    newDiff = rebased[0]["differential_shifted"][m.good_mask(rebased[0]["results_shifted"])]
+    assert np.median(rawDiff) == pytest.approx(-0.05, abs=0.01)
+    assert np.median(newDiff) == pytest.approx(0.0, abs=0.005)
+    assert results[0]["differential_shifted"] is not rebased[0]["differential_shifted"]
+
+
+def run_main_with(tmp_path, monkeypatch, soxs, xsh, xshFailures):
+    lines = make_lines()
+    monkeypatch.setattr(m, "load_hitran_air_nm", lambda path: lines)
+    monkeypatch.setattr(m, "find_soxs_spectra", lambda: (soxs, []))
+    monkeypatch.setattr(m, "find_xshooter_spectra", lambda: (xsh, xshFailures))
+    monkeypatch.setattr(m, "OUTDIR", tmp_path / "out")
+    monkeypatch.setattr(m, "OUTFILE_PREFIX", "SOXS")
+    monkeypatch.setattr(m, "XSH_OUTFILE_PREFIX", "XSH")
+    monkeypatch.setattr(m, "SHOW_FIG", False)
+    monkeypatch.setattr(m, "SAVE_FIG", True)
+    m.main()
+    return tmp_path / "out"
+
+
+def test_main_runs_xshooter_pass_when_no_soxs_spectrum_gives_a_result(tmp_path, monkeypatch):
+    _lines, xsh, _soxs = make_pipeline_inputs(tmp_path)
+
+    out = run_main_with(tmp_path, monkeypatch, [], xsh, [])
+
+    assert not (out / "SOXS_summary.csv").exists()
+    assert (out / "XSH_summary.csv").exists()
+    assert (out / "XSH_summary.png").exists()
+
+
+def test_main_writes_xshooter_failures_to_summary_when_every_shift_fails(tmp_path, monkeypatch):
+    _lines, xsh, _soxs = make_pipeline_inputs(tmp_path)
+    flat = [{**spec, "flux": np.ones_like(spec["flux"])} for spec in xsh]
+    unreadable = [{"instrument": "XSHOOTER", "file": Path("obs9/x.fits"), "error": "bad header"}]
+
+    out = run_main_with(tmp_path, monkeypatch, [], flat, unreadable)
+
+    summary = pd.read_csv(out / "XSH_summary.csv")
+    assert (summary["status"] == "failed").sum() == len(flat) + 1
+    assert "obs9/x.fits" in summary["spectrum"].tolist()
+    assert not (out / "XSH_summary.png").exists()
+
+
 def test_outfile_prefix_derives_from_soxs_match_string():
-    assert m.OUTFILE_PREFIX.startswith(m.SOXS_MATCH_STRING)
+    assert m.OUTFILE_PREFIX.startswith("_".join(m.SOXS_MATCH_STRING))
 
 
 # =========================
@@ -1109,3 +1548,111 @@ def test_estimate_line_sigma_reports_failed_fits():
 
     assert info["n_fits"] > 0
     assert info["n_failed_fits"] == 0
+
+
+# =========================
+# TERMINAL OUTPUT
+# =========================
+def test_log_detail_prints_only_when_verbose(capsys, monkeypatch):
+    monkeypatch.setattr(m, "VERBOSE", False)
+    m.log_detail("hidden")
+    monkeypatch.setattr(m, "VERBOSE", True)
+    m.log_detail("shown")
+
+    assert capsys.readouterr().out.splitlines() == ["    shown"]
+
+
+def test_log_step_prints_numbered_stage_header(capsys):
+    m.log_step(2, "Validating lines")
+
+    assert capsys.readouterr().out == f"\n[2/{m.N_STAGES}] Validating lines\n"
+
+
+def test_find_soxs_spectra_prints_one_summary_line_and_no_per_file_lines(tmp_path, monkeypatch, capsys):
+    write_bad_fits(tmp_path / "20260101T000000_NIR_SOXS_EXTRACTED_MERGED.fits")
+    write_bad_fits(tmp_path / "20260101T000001_NOTFLAT_SOXS_EXTRACTED_MERGED.fits")
+    monkeypatch.setattr(m, "SOXS_ROOT", tmp_path)
+    monkeypatch.setattr(m, "VERBOSE", False)
+
+    m.find_soxs_spectra()
+
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["  SOXS: 2 files, 0 kept, 1 skipped, 1 failed"]
+
+
+def test_find_xshooter_spectra_prints_one_summary_line(tmp_path, monkeypatch, capsys):
+    write_bad_fits(tmp_path / "obs1" / m.XSHOOTER_FILENAME)
+    write_bad_fits(tmp_path / "obs2_CorrOn" / m.XSHOOTER_FILENAME)
+    monkeypatch.setattr(m, "XSHOOTER_ROOT", tmp_path)
+    monkeypatch.setattr(m, "VERBOSE", False)
+
+    m.find_xshooter_spectra()
+
+    assert capsys.readouterr().out.splitlines() == ["  X-shooter: 2 files, 0 kept, 1 skipped, 1 failed"]
+
+
+def test_trim_common_suffix_strips_shared_ending_at_a_separator():
+    names = ["a1/SDP_NIR.fits", "b22/SDP_NIR.fits"]
+
+    assert m.trim_common_suffix(names) == ["a1", "b22"]
+
+
+def test_trim_common_suffix_removes_only_whole_tokens():
+    names = ["X_SLIT5_0_SOXS_SPECTRUM.fits", "X_SLIT1_0_SOXS_SPECTRUM.fits"]
+
+    assert m.trim_common_suffix(names) == ["X_SLIT5", "X_SLIT1"]
+
+
+def test_trim_common_suffix_leaves_a_single_name_unchanged():
+    assert m.trim_common_suffix(["only.fits"]) == ["only.fits"]
+
+
+def test_write_tables_returns_written_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "OUTDIR", tmp_path)
+    table = pd.DataFrame({"a": [1]})
+
+    paths = m.write_tables(table, table, prefix="T")
+
+    assert paths == [tmp_path / "T_lines.csv", tmp_path / "T_summary.csv"]
+
+
+def test_main_reports_the_number_of_files_written(tmp_path, monkeypatch, capsys):
+    _lines, xsh, soxs = make_pipeline_inputs(tmp_path)
+    monkeypatch.setattr(m, "VERBOSE", False)
+    monkeypatch.setattr(m, "DIAGNOSTIC_CUTOUTS", False)
+
+    out = run_main_with(tmp_path, monkeypatch, soxs, xsh, [])
+
+    nWritten = len(list(out.iterdir()))
+    printed = capsys.readouterr().out
+    assert f"Wrote {nWritten} files to {out}" in printed
+    assert "[SAVED]" not in printed
+
+
+def test_trim_common_suffix_leaves_duplicate_names_unchanged():
+    names = ["dir/a_SDP.fits", "dir/a_SDP.fits"]
+
+    assert m.trim_common_suffix(names) == names
+
+
+def test_unknown_slit_width_warning_prints_even_when_not_verbose(tmp_path, monkeypatch, capsys):
+    # ARRANGE: A MATCHING SPECTRUM WITH NO SLIT IN ITS HEADER, FILE NAME OR OBS NAME.
+    fits = m.fits
+    wave = np.linspace(1670.0, 1680.0, 50)
+    header = fits.Header({"HIERARCH ESO OBS NAME": m.SOXS_MATCH_STRING[0]})
+    table = fits.BinTableHDU.from_columns(
+        [fits.Column(name="WAVE", format="D", array=wave), fits.Column(name=m.SOXS_FLUX_COL, format="D", array=np.ones(50))]
+    )
+    fits.HDUList([fits.PrimaryHDU(header=header), table]).writeto(tmp_path / "a_SOXS_SPECTRUM.fits")
+    monkeypatch.setattr(m, "SOXS_ROOT", tmp_path)
+    monkeypatch.setattr(m, "VERBOSE", False)
+
+    # ACT
+    spectra, _ = m.find_soxs_spectra()
+
+    # ASSERT
+    assert len(spectra) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "  ! SOXS a_SOXS_SPECTRUM.fits: slit width unknown, kept",
+        "  SOXS: 1 file, 1 kept, 0 skipped, 0 failed",
+    ]

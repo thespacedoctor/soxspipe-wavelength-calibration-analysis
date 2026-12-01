@@ -38,9 +38,9 @@ Here is an overview of the main updates Dave has made to the script:
 `soxs_telluric_wavelength_offsets.py` compares the telluric absorption lines in SOXS NIR spectra with a list of HITRAN line positions. It also loads archival X-Shooter spectra of the same kind of target. It uses them to check the HITRAN line list and to show an overview figure. The script does these steps:
 
 1. Load the HITRAN line list and convert it from vacuum to air wavelengths (see [Wavelength conversion](#wavelength-conversion)).
-2. Load the SOXS spectra (`*_EXTRACTED_ME*.fits` in `SOXS_ROOT`). Keep a spectrum only if its `OBS NAME` (or `OBJECT`) header contains `SOXS_MATCH_STRING`. Skip files with `NOTFLAT` or `ERROR` in the name. Load the X-Shooter spectra the same way, using `XSHOOTER_MATCH_STRING`.
+2. Load the SOXS spectra (`*_EXTRACTED_ME*.fits` and `*_SPECTRUM*.fits` in `SOXS_ROOT`). Keep a spectrum only if its `OBS NAME` (or `OBJECT`) header contains at least one string of `SOXS_MATCH_STRING`. Skip files with `NOTFLAT` or `ERROR` in the name. Skip a spectrum when its slit is wider than `MAX_SLIT_WIDTH_ARCSEC`. The script reads the slit width from the slit header keys (`SLIT_HEADER_KEYS`), then from the file name, then from the `OBS NAME`. If it finds no width, it keeps the spectrum and prints a warning. Load the X-Shooter spectra the same way, using `XSHOOTER_MATCH_STRING`.
 3. Divide each spectrum's flux by its median in `NORM_WAVE_RANGE`.
-4. Estimate the line width of each spectrum (SOXS and X-Shooter). A first pass measures the lines with the default sigma `DEFAULT_LINE_SIGMA_NM`. The script fits a Gaussian plus a straight continuum to each accepted line that has no other HITRAN line within `WIDTH_FIT_HALF_WINDOW_NM`, and keeps the fits with a depth in `WIDTH_DEPTH_RANGE`. The line sigma of the spectrum is the median sigma of these fits. If there are fewer than `MIN_WIDTH_LINES` fits, the script uses `DEFAULT_LINE_SIGMA_NM`. The script prints the sigma and stores it in the summary CSV. Lines with a one-sided continuum are left out, because a flat continuum on a sloped spectrum biases the width. The script also stores the number of failed fits (`n_width_failed`) and the robust σ of the fitted sigmas (`line_sigma_mad_nm`). The estimate uses only accepted, isolated lines of moderate depth, so it favours well-measured lines. Broad lines are rejected more often, so the estimate can be biased low.
+4. Estimate the line width of each spectrum (SOXS and X-Shooter). A first pass measures the lines with the default sigma `DEFAULT_LINE_SIGMA_NM`. The script fits a Gaussian plus a straight continuum to each accepted line that has no other HITRAN line within `WIDTH_FIT_HALF_WINDOW_NM`, and keeps the fits with a depth in `WIDTH_DEPTH_RANGE`. The line sigma of the spectrum is the median sigma of these fits. If there are fewer than `MIN_WIDTH_LINES` fits, the script uses `DEFAULT_LINE_SIGMA_NM`. The script prints the sigma in the results table and stores it in the summary CSV. Lines with a one-sided continuum are left out, because a flat continuum on a sloped spectrum biases the width. The script also stores the number of failed fits (`n_width_failed`) and the robust σ of the fitted sigmas (`line_sigma_mad_nm`). The estimate uses only accepted, isolated lines of moderate depth, so it favours well-measured lines. Broad lines are rejected more often, so the estimate can be biased low.
 5. Measure each X-Shooter spectrum against all HITRAN lines (see step 6). Keep a HITRAN line only if it is accepted, not clipped, and has an offset smaller than `XSH_MAX_OFFSET_NM` in at least a fraction `MIN_XSH_FRACTION` of the X-Shooter spectra that cover it. This needs at least `MIN_XSH_SPECTRA` X-Shooter spectra. If there are fewer, the script prints a warning, measures all HITRAN lines, and does not calculate the SOXS − X-Shooter differential.
 6. For each kept line in the wavelength range of a spectrum, find the flux minimum within `SEARCH_HALF_WINDOW_NM` of the line. Refine an interior minimum with a parabola through the three points around it. The offset is the minimum minus the HITRAN wavelength. The script rejects a line and gives it one reason. It tests in this order:
    - `too_few_points`: the window has fewer than `MIN_POINTS_IN_WINDOW` points.
@@ -59,23 +59,25 @@ Here is an overview of the main updates Dave has made to the script:
    If a spectrum has no accepted lines, the script records it as failed and goes on.
 9. Measure the SOXS spectrum again on the shifted wavelengths, with the same window as the refine pass (`REFINE_HALF_WINDOW_NM`). The original offsets use `SEARCH_HALF_WINDOW_NM`.
 10. For each line, calculate the SOXS − X-Shooter differential: the SOXS offset minus the median X-Shooter offset of the same line.
-11. Write the CSV tables, the cutouts PDF, and the plots (see [Outputs](#outputs)).
+11. Write the SOXS CSV tables, the cutouts PDF, and the plots (see [Outputs](#outputs)). If no SOXS spectrum gives a result, the script prints a message and skips these files.
+12. Run steps 4, 8, 9, and 10 on each X-Shooter spectrum, on the same validated measurement lines. The X-Shooter differential is the offset minus the median offset of the same line in the shifted X-Shooter spectra (`rebase_differentials_on_shifted_median`), not the validation median. The lower panel of the X-Shooter summary figure then shows the scatter between X-Shooter spectra. The script prints the X-Shooter results table (stage 4) and writes the X-Shooter files (see [Outputs](#outputs)). This step runs also when no SOXS spectrum gives a result.
 
-Every spread in the output is a robust σ: 1.4826 times the median absolute deviation (MAD). The script prints the shift for each spectrum and the median and standard deviation of all shifts. It also prints the number of validated lines and the X-Shooter control statistics.
+**Caveat:** the X-Shooter spectra also validate the lines (step 5, offset smaller than `XSH_MAX_OFFSET_NM`). The X-Shooter shifts are therefore not independent of the line selection. Use them as a consistency check, not as an independent measurement.
+
+Every spread in the output is a robust σ: 1.4826 times the median absolute deviation (MAD). The script prints a results table with the shift of each spectrum, and the median and standard deviation of all shifts (see [Terminal output](#terminal-output)). It also prints the number of validated lines and the X-Shooter control statistics. Step 12 prints the same table for the X-Shooter spectra. In the run on `soxs_extractions_0.20.0` with 20 X-Shooter spectra, the X-Shooter median shift was +0.0059 nm and the standard deviation was 0.0151 nm.
 
 ## Folder layout
 
 | Path | Content |
 | --- | --- |
 | `soxs_telluric_wavelength_offsets.py` | The analysis script. |
-| `rerun.sh` | Re-reduces one exposure with `soxspipe`, then runs the script. |
 | `reference/telluric_5_lines.dat` | HITRAN telluric lines in vacuum nm (766 lines, 1097 nm to 2478 nm). One wavelength on each line. |
 | `data/` | Spectra and plots. Not in version control. |
 | `legacy/` | A superseded script and its old plots. |
 
 ## How to run the script
 
-The script has no command-line arguments. Edit the constants in the `# INPUTS` block at the top of the file. Run it from inside this folder, because the paths are relative.
+The script has no command-line arguments. Edit the constants in the `# USER SETTINGS` block at the top of the file. Run it from inside this folder, because the paths are relative.
 
 ```bash
 conda activate soxspipe
@@ -83,29 +85,47 @@ cd soxs_nir_analysis
 python soxs_telluric_wavelength_offsets.py
 ```
 
-The script needs `numpy`, `pandas`, `matplotlib`, and `astropy`. With `SHOW_FIG = True` it opens figure windows. With `SAVE_FIG = True` it saves the PNG files. Set `SHOW_FIG = False` to run without windows.
+The script needs `numpy`, `pandas`, `matplotlib`, `astropy`, and `scipy`. With `SHOW_FIG = True` it opens figure windows. With `SAVE_FIG = True` it saves the PNG files. Set `SHOW_FIG = False` to run without windows. Set `VERBOSE = True` to print the detail of each file (see [Terminal output](#terminal-output)).
 
 ## Settings
 
-All settings are at the top of the script.
+All settings are at the top of the script, in three blocks: `# USER SETTINGS`, `# ADVANCED SETTINGS (LINE MEASUREMENT)`, and `# INTERNAL CONSTANTS (DO NOT EDIT)`.
+
+### User settings
+
+Change these to choose the data, the cuts, and the output. The values below are the current values in the script.
 
 | Constant | Current value | Meaning |
 | --- | --- | --- |
-| `SOXS_ROOT` | `data/soxs_extractions_0.19.0` | Folder of SOXS spectra. The script holds other choices as overwritten or commented-out lines (`data/soxs_extractions_0.17.1`, `data/tmp`). |
+| `SOXS_ROOT` | `data/soxs_extractions_0.20.0` | Folder of SOXS spectra. The script lists the other data sets in a comment (`data/soxs_extractions_0.17.1`, `data/soxs_extractions_0.19.0`). Replace the value to use one of them. |
 | `TELL_FILE` | `reference/telluric_5_lines.dat` | HITRAN line list (vacuum nm). |
 | `XSHOOTER_ROOT` | `data/xshooter_extractions` | Folder of X-Shooter products. |
-| `SOXS_MATCH_STRING` | `SOXS_EG21` | Text that the `OBS NAME` header must contain. `SOXS_LTT3218` and `SOXS_Feige110` are overwritten lines. |
-| `SOXS_FLUX_COL` | `FLUX_COUNTS` | Flux column. The script uses `extractedFluxOptimal` if this column is missing. |
+| `SOXS_MATCH_STRING` | `["SOXS_LTT3218", "SOXS_Feige110", "SOXS_EG21"]` | List of texts. A SOXS spectrum is kept when its `OBS NAME` header contains at least one of them. |
+| `MAX_SLIT_WIDTH_ARCSEC` | `5.0` | Widest slit (arcsec) of a SOXS spectrum to use and plot. `None` turns the cut off. |
 | `XSHOOTER_MATCH_STRING` | `Hip012377_TELL_SLT` | Text that the X-Shooter header must contain. |
-| `XSHOOTER_FILENAME` | `SDP_TELL_SLIT_FLUX_MERGE1D_NIR.fits` | File name to search for under `XSHOOTER_ROOT`. |
 | `MAX_XSHOOTER_FILES` | `20` | Maximum number of X-Shooter spectra to load. |
-| `NORMALIZE`, `NORM_MODE`, `NORM_WAVE_RANGE` | `True`, `"median"`, `(1671, 1676)` | Flux normalization (wavelengths in nm). |
-| `TOPPANEL_WAVE_RANGE` | `(1700, 1850)` | Wavelength range of the top panel of the overview figure. |
+| `NORMALIZE`, `NORM_MODE`, `NORM_WAVE_RANGE` | `True`, `"median"`, `(1671, 1676)` | Flux normalization (wavelengths in nm). `NORM_MODE` is `"median"`, `"mean"`, or `"max"`. |
+| `SHOW_FIG` | `True` | Open each figure in a window. |
+| `SAVE_FIG` | `True` | Write the PNG plots to `OUTDIR`. |
+| `DIAGNOSTIC_CUTOUTS` | `True` | Write the cutouts PDF for the first spectrum of each instrument. |
+| `TOPPANEL_WAVE_RANGE` | `(1700, 1850)` | Wavelength range (nm) of the top panel of the overview figure. |
 | `OVERVIEW_ZOOM_WINDOW` | `(1750.0, 1752.0)` | Wavelength range (nm) of the zoom panel of the overview figure. |
+| `XLIM_NM` | `None` | x-axis limits (nm) of the offset plots. `None` lets matplotlib choose. |
+| `YLIM_OFFSET_NM` | `(-0.3, 0.3)` | y-axis limits (nm) of the offset plots. `None` lets matplotlib choose. |
+| `VERBOSE` | `False` | Print the detail of each file (skipped files and the reason, load failures, saved paths) as well as the summary. |
+
+### Advanced settings
+
+These control how the script measures each line. Change them only to test the method.
+
+| Constant | Current value | Meaning |
+| --- | --- | --- |
 | `SEARCH_HALF_WINDOW_NM` | `0.25` | Half-width (nm) of the search window around each line. |
 | `REFINE_HALF_WINDOW_NM` | `0.15` | Half-width (nm) of the narrower window. Used in the refine pass of the global shift and to measure the shifted offsets. |
 | `MAX_OFFSET_TO_ACCEPT_NM` | `SEARCH_HALF_WINDOW_NM` | An offset must be smaller than this (nm). The script also uses it in the refine pass. |
 | `MIN_POINTS_IN_WINDOW` | `5` | Fewest points in a search window. |
+| `MIN_HALF_WINDOW_PIXELS` | `3` | The window is never narrower than ± this many local pixel steps. |
+| `PIXEL_STEP_SAMPLES_PER_SIDE` | `4` | Samples on each side of the line that the script uses to estimate the local pixel step. |
 | `PARABOLA_REFINE` | `True` | Refine each minimum with a parabola. |
 | `MIN_DEPTH` | `0.05` | Smallest fractional line depth (1 − lowest flux ÷ continuum). `None` turns the test off. |
 | `MAX_CORE_RATIO` | `0.1` | A line with a lowest flux ÷ continuum below this value is `saturated`. `None` turns the test off. |
@@ -113,13 +133,15 @@ All settings are at the top of the script.
 | `CORE_SIGMA_FACTOR` | `2.5` | Core half-width as a multiple of the line sigma. Points inside the core around the measured minimum are not used for the continuum. |
 | `NEIGHBOUR_MASK_SIGMA_FACTOR` | `1.0` | Sideband pixels closer than this multiple of the line sigma to another HITRAN line (shifted by the known offset of the spectrum) are not used. A larger value removes more neighbour wings but leaves fewer lines with a sideband. |
 | `SIDEBAND_WIDTH_NM` | `0.25` | Width (nm) of each sideband, measured outward from the core edge. |
-| `MIN_WIDTH_LINES` | `10` | Fewest Gaussian fits for a line-width estimate. |
-| `WIDTH_DEPTH_RANGE` | `(0.2, 0.8)` | Range of fractional depth for a line to count in the width estimate. |
-| `WIDTH_FIT_HALF_WINDOW_NM` | `0.6` | Half-width (nm) of the window for the Gaussian fit. A line with another HITRAN line closer than this is not used. |
 | `MIN_SIDEBAND_POINTS` | `3` | Fewest sideband points for the two-sided continuum fit. At least one must be on each side of the line. |
 | `MIN_ONE_SIDED_POINTS` | `3` | Fewest points on the longer side for a one-sided (flat) continuum, when the other side has no more than one point. |
 | `CONTINUUM_REJECT_SIGMA` | `2.0` | Sideband points more than this many robust σ below the first fit are rejected before the second fit. |
 | `MIN_POINTS_PER_SIDE_AFTER_REJECTION` | `2` | Fewest points on each side for the second fit. With fewer, the script keeps the first fit. |
+| `MIN_WIDTH_LINES` | `10` | Fewest Gaussian fits for a line-width estimate. |
+| `WIDTH_DEPTH_RANGE` | `(0.2, 0.8)` | Range of fractional depth for a line to count in the width estimate. |
+| `WIDTH_FIT_HALF_WINDOW_NM` | `0.6` | Half-width (nm) of the window for the Gaussian fit. A line with another HITRAN line closer than this is not used. |
+| `WIDTH_SIGMA_BOUNDS_NM` | `(0.02, 0.6)` | Bounds (nm) on the sigma of the Gaussian fit. |
+| `MIN_WIDTH_FIT_POINTS` | `8` | Fewest points for a Gaussian fit. |
 | `MIN_XSH_FRACTION` | `0.5` | Smallest fraction of X-Shooter spectra that must accept a line. |
 | `MIN_XSH_SPECTRA` | `3` | Fewest X-Shooter spectra for line validation. |
 | `XSH_MAX_OFFSET_NM` | `0.05` | Largest absolute X-Shooter offset (nm) for a line to count as accepted. |
@@ -127,15 +149,55 @@ All settings are at the top of the script.
 | `CLIP_SIGMA` | `3.0` | Sigma limit for clipping. The script also uses it for the clipped median of the global shift. |
 | `MIN_LINES_FOR_TREND` | `10` | Fewest accepted lines for a local median. With fewer, clipping uses the global median. |
 | `MIN_TREND_NEIGHBOURS` | `3` | Fewest neighbours for a local median. With fewer, the line uses the global median. |
-| `MAD_TO_SIGMA` | `1.4826` | Factor that changes the MAD to a σ. |
-| `DIAGNOSTIC_CUTOUTS` | `True` | Write the cutouts PDF. |
-| `N_ROWS`, `N_COLS` | `3`, `4` | Panels in each page of the grid plot and the cutouts PDF. |
-| `XLIM_NM`, `YLIM_OFFSET_NM` | `None`, `(-0.3, 0.3)` | Axis limits. |
-| `SAVE_FIG`, `SHOW_FIG` | `True`, `True` | Save the PNG files. Show the figures. |
-| `OUTDIR` | `SOXS_ROOT / "plots_soxs_telluric_offsets"` | Output folder. |
-| `OUTFILE_PREFIX` | `f"{SOXS_MATCH_STRING}_telluric_offsets"` (now `SOXS_EG21_telluric_offsets`) | Start of each output file name. It follows `SOXS_MATCH_STRING`. |
+
+The block also holds small numerical limits for the fits (`CONTINUUM_MIN_SIGMA_FRACTION`, `CONTINUUM_TOLERANCE`, `MIN_GAUSSIAN_AMPLITUDE`, `SIGMA_BOUND_LOW_FACTOR`, `SIGMA_BOUND_HIGH_FACTOR`, and `OTHER_LINE_TOLERANCE_NM`). Leave them as they are.
+
+### Internal constants
+
+The block `# INTERNAL CONSTANTS (DO NOT EDIT)` holds values that other parts of the script depend on. Do not change them. They include:
+
+- `OUTDIR`: the output folder, `SOXS_ROOT / "plots_soxs_telluric_offsets"`.
+- `OUTFILE_PREFIX`: the start of each SOXS output file name, `f"{'_'.join(SOXS_MATCH_STRING)}_telluric_offsets"`. With the current `SOXS_MATCH_STRING` it is `SOXS_LTT3218_SOXS_Feige110_SOXS_EG21_telluric_offsets`.
+- `XSH_OUTFILE_PREFIX`: the start of each X-Shooter output file name, `f"XSHOOTER_{XSHOOTER_MATCH_STRING}_telluric_offsets"`. It is now `XSHOOTER_Hip012377_TELL_SLT_telluric_offsets`.
+- `SOXS_FLUX_COL` (`FLUX_COUNTS`): the flux column. The script uses `extractedFluxOptimal` if this column is missing.
+- `SLIT_HEADER_KEYS`: the header keys that hold the slit name (`HIERARCH ESO INS OPTI5 NAME`, `HIERARCH ESO INS SLIT NAME`, `HIERARCH ESO INS SLIT1 NAME`).
+- `XSHOOTER_FILENAME` (`SDP_TELL_SLIT_FLUX_MERGE1D_NIR.fits`): the file name to search for under `XSHOOTER_ROOT`.
+- `MAD_TO_SIGMA` (`1.4826`): the factor that changes the MAD to a σ.
+- The output column lists, the rejection reasons, the plot colors, and the grid size of the plots (`N_ROWS`, `N_COLS`: `3`, `4`).
 
 The code removes three older constants: `SHIFT_REFERENCE_WINDOW`, `SHIFT_POLY_DEGREE`, and `OFFSET_CLIP_NM`.
+
+## Terminal output
+
+The script prints a settings header, then four numbered stages:
+
+1. `[1/4]` Loading the line list and spectra.
+2. `[2/4]` Validating the HITRAN lines against X-shooter.
+3. `[3/4]` Measuring the SOXS offsets.
+4. `[4/4]` Measuring the X-shooter offsets (control).
+
+The header shows the SOXS data folder, the SOXS targets and slit cut, the X-shooter data folder, the line list, and the output folder.
+
+The file scan prints one summary line for each instrument. For example, `SOXS: 15 files, 10 kept, 5 skipped, 0 failed`. A file counts as skipped when a filter rejects it (target, slit width, file name, or the X-shooter limit). It counts as failed when it cannot be loaded.
+
+Stages 3 and 4 print one results table for each instrument. Each row is one spectrum. The spectrum name has the ending that all names share removed. The columns are:
+
+| Column | Meaning |
+| --- | --- |
+| `spectrum` | Spectrum name. |
+| `date` | Observation date. |
+| `line σ` | Line sigma (nm) of the spectrum. |
+| `fits` | Number of Gaussian fits behind the line sigma. |
+| `global shift` | Global wavelength shift (nm). |
+| `N` | Number of lines used for the global shift. |
+| `original` (`median`, `σ`) | Median and robust σ of the line offsets before the shift. |
+| `after shift` (`median`, `σ`) | Median and robust σ of the line offsets after the shift. |
+
+All values are in nm. A line under the table gives the median and the standard deviation of the global shifts.
+
+At the end, the script lists each failed file with its instrument and error text. The last line is `Wrote N files to <OUTDIR>`.
+
+By default the script does not print each skipped file or each saved path. Set `VERBOSE = True` to print them. A warning, such as an unknown slit width, always prints.
 
 ## Wavelength conversion
 
@@ -145,7 +207,7 @@ The HITRAN line list is in vacuum wavelengths. The SOXS and X-Shooter spectra ar
 
 ## Outputs
 
-The script writes to `<SOXS_ROOT>/plots_soxs_telluric_offsets/`. It writes nothing if no SOXS spectrum gives a result.
+The script writes to `<SOXS_ROOT>/plots_soxs_telluric_offsets/`. It writes no SOXS files if no SOXS spectrum gives a result. It writes the X-Shooter files in the same folder (see [X-Shooter outputs](#x-shooter-outputs)).
 
 The script always writes these CSV files, also when `SAVE_FIG = False`:
 
@@ -153,12 +215,23 @@ The script always writes these CSV files, also when `SAVE_FIG = False`:
 - `<OUTFILE_PREFIX>_summary.csv`. One row for each spectrum, with the shift, the line sigma (`line_sigma_nm`), the number of width fits (`n_width_fits`), the number of failed fits (`n_width_failed`), the robust σ of the fitted sigmas (`line_sigma_mad_nm`), the number of lines, the median and robust σ of the offsets and of the differentials, a count for each rejection reason, and a count for each continuum mode (`mode_two_sided`, `mode_one_sided`). A file that fails to load or measure gets a row with `status` set to `failed` and the error text.
 - `<OUTFILE_PREFIX>_reference_lines.csv`. One row for each HITRAN line, with the X-Shooter validation result (`n_measured`, `n_accepted`, `fraction`, `median_offset_nm`, `is_valid`, `validation_available`).
 
-When `DIAGNOSTIC_CUTOUTS = True`, the script writes `<OUTFILE_PREFIX>_cutouts.pdf`. It shows the flux around each rejected or clipped line of the first SOXS spectrum (original wavelengths). It leaves out `too_few_points` lines. It writes no file if no line is flagged.
+When `DIAGNOSTIC_CUTOUTS = True`, the script writes `<OUTFILE_PREFIX>_cutouts.pdf`. It shows the flux around each line of the first SOXS spectrum (original wavelengths), in wavelength order, so accepted, rejected, and clipped lines are mixed. It leaves out `too_few_points` lines. It writes no file if no line is left. The panel border and the cross at the measured minimum show the status of the line: green for accepted, orange for clipped, and red for rejected (`CUTOUT_STATUS_COLORS`). The panel title also gives the status (`ok`, `clipped`, or the reject reason). Each panel shows the flux samples (blue dots), the HITRAN line (orange dashed line), and the measured minimum (a cross). It also shows the continuum (a purple horizontal line over the sideband range), the sideband points that the continuum fit used (open cyan squares), and the core region (grey shading). The sideband points are the pixels that remain after the script removes the core and the pixels near other HITRAN lines. The x-axis is wide enough to show the sidebands. Each page has one legend at the bottom that explains these items.
 
 When `SAVE_FIG = True`, the script writes these PNG files:
 
 - `<OUTFILE_PREFIX>_page01.png`, `_page02.png`, and so on. Each page is a grid of panels with the offset to HITRAN against HITRAN wavelength for each spectrum. Each panel shows the original and the shifted offsets of the accepted, unclipped lines.
 - `<OUTFILE_PREFIX>_summary.png`. Two panels. The top panel shows all offsets. The bottom panel shows the shifted SOXS − X-Shooter differentials.
+
+### X-Shooter outputs
+
+The script writes these files with the start `XSH_OUTFILE_PREFIX`, in the same folder:
+
+- `<XSH_OUTFILE_PREFIX>_lines.csv`. Same columns as the SOXS file. Each X-Shooter spectrum has an `original` and a `shifted` row for each line. The `differential_nm` column is the offset minus the per-line median of the shifted X-Shooter spectra.
+- `<XSH_OUTFILE_PREFIX>_summary.csv`. One row for each X-Shooter spectrum, with the same columns as the SOXS summary. It also lists each file that failed to load and each spectrum whose shift failed, with `status` set to `failed` and the error text. The script writes it also when every shift fails. It then writes no plots.
+- `<XSH_OUTFILE_PREFIX>_cutouts.pdf`, when `DIAGNOSTIC_CUTOUTS = True`. The cutouts of the first X-Shooter spectrum.
+- `<XSH_OUTFILE_PREFIX>_page01.png`, `_page02.png`, and so on, and `<XSH_OUTFILE_PREFIX>_summary.png`, when `SAVE_FIG = True`. These have the same layout as the SOXS plots. The original offsets are orange and the shifted offsets are red.
+
+The script writes no `reference_lines` file for X-Shooter. The SOXS `_lines.csv` and `_summary.csv` are the same as before, and still hold the X-Shooter control rows.
 
 A new run overwrites files that have the same name. Files from earlier runs that used a different prefix stay in the folder.
 
@@ -169,39 +242,22 @@ Each folder in `data/` holds NIR extracted, merged spectra (`*_NIR_*_EXTRACTED_M
 | Folder | Content |
 | --- | --- |
 | `soxs_extractions_0.17.1/` | Spectra reduced with the tagged release 0.17.1 of `soxspipe`. |
-| `soxs_extractions_0.19.0/` | The same exposures, reduced with `soxspipe` 0.19.0. It also holds `_F1` to `_F5` variants of some exposures. This set is the default `SOXS_ROOT`. |
+| `soxs_extractions_0.19.0/` | The same exposures, reduced with `soxspipe` 0.19.0. It also holds `_F1` to `_F5` variants of some exposures. |
+| `soxs_extractions_0.20.0/` | Spectra reduced with `soxspipe` 0.20.0. This set is the default `SOXS_ROOT`. |
 | `xshooter_extractions/` | Archival ESO X-Shooter products. One `SDP_TELL_SLIT_FLUX_MERGE1D_NIR.fits` file in each folder named with a UUID. Files in a `_CorrOn` folder are skipped (`is_in_corron_path`). |
-| `tmp/` | Working copies of single spectra, for example the output of `rerun.sh`. `tmp/hide/` holds intermediate `soxspipe` debug products for one exposure. |
+| `tmp/` | Working copies of single spectra. `tmp/hide/` holds intermediate `soxspipe` debug products for one exposure. |
 
 The folders `soxs_extractions_0.17.1/` and `xshooter_extractions/` each hold a `list_spectra_parameters.sh` file. It lists the `DATE-OBS` header of each file with `fitsheader`. The VIS spectra of the three `soxs_extractions_*` sets are in `../soxs_uvvis_analysis/data/`.
 
 ## Compare pipeline versions
 
-The two `soxs_extractions_*` folders hold the same standard-star exposures. Each folder has a different version of the pipeline. To compare versions:
+The three `soxs_extractions_*` folders hold the same standard-star exposures. Each folder has a different version of the pipeline. To compare versions:
 
 1. Set `SOXS_ROOT` to the first folder. Run the script.
 2. Set `SOXS_ROOT` to the next folder. Run the script.
 3. Compare the median shift in the terminal and the plots in each `plots_soxs_telluric_offsets/` folder.
 
-`soxs_extractions_0.17.1/` holds 12 NIR spectra and `soxs_extractions_0.19.0/` holds 24. The script keeps only the spectra that match `SOXS_MATCH_STRING`, so the count that it reports can differ between folders.
-
-## Re-reduce one exposure with rerun.sh
-
-`rerun.sh` re-reduces one exposure and runs the analysis again. The file names in the script are fixed. Edit them for a different exposure. The script does these steps:
-
-1. Go to `../shared/project_data/`.
-2. Run `soxspipe stare sessions/base/sof/<SOF_NAME>.sof -x` for the exposure `20260111T063325_NIR_3_STARE_STD_FLUX_SLIT5_0_150_0S_SOXS`.
-3. Copy the `*_EXTRACTED_MERGED.fits` product from `sessions/base/reduced/2026-01-10/soxs-stare-std/` to `data/tmp/` in this folder.
-4. Go back to this folder and run `soxs_telluric_wavelength_offsets.py`.
-
-Run it from inside this folder:
-
-```bash
-conda activate soxspipe
-bash rerun.sh
-```
-
-To analyze the new file, set `SOXS_ROOT = Path("data/tmp")` in the script first. To make the `sof` file for a raw exposure, see `../shared/README.md`.
+`soxs_extractions_0.17.1/` holds 12 NIR spectra, `soxs_extractions_0.19.0/` holds 24, and `soxs_extractions_0.20.0/` holds 5. The script keeps only the spectra that match `SOXS_MATCH_STRING`, so the count that it reports can differ between folders.
 
 ## Run the tests
 
