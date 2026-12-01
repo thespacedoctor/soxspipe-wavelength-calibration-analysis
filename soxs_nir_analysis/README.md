@@ -151,5 +151,16 @@ And the X-shooter comparison data:
 <img width="1846" height="1008" alt="image" src="https://github.com/user-attachments/assets/f0dc4f55-3ac9-4c37-a0c2-78cdbf95b457" />
 <img width="1346" height="1008" alt="image" src="https://github.com/user-attachments/assets/f6463b7e-d509-4073-8370-5c03a71326b0" />
 
+### A Note on the difference between measuring a Wavelength Correction via Telluric Lines (this script) vs Sky Lines (used by the pipeline) 
+
+* Sky lines tie the wavelength scale to the slit centre. Sky emission lines come from light that fills the slit evenly. On average, their light lands as if it came from the slit centre, so sky-line tuning puts the wavelength scale on the slit-centre frame. 
+* Telluric lines tie the scale to where the star's light falls. Telluric absorption lines are absorbed from the star's light. So they show where the star's light falls on the detector. An off-centre star lands at a shifted wavelength. Sky lines cannot see that offset. Telluric lines can.
+
+<img width="1567" height="850" alt="image" src="https://github.com/user-attachments/assets/b3f77e44-d3fa-4ab1-aabd-6d180b1da9ff" />
+
+*(a) A 5-arcsec slit seen on the sky. The sky fills the slit evenly, but the star sits Δx off-centre. The direction across the slit is the dispersion direction. (b) One line at true wavelength λ0 as it lands on the detector. The sky emission line is a flat-topped profile as wide as the slit, with its centroid at the slit centre, so it gives λ0. The telluric absorption line in the star's spectrum is imprinted on the star's light only, so its centroid sits at the star's position, λ0 + Δλ*
+
+The question is why the star would be off-centre. Is it the guiding issue, or is the star not centred in the first place?
+
 
 
