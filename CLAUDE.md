@@ -19,10 +19,10 @@ There is no build, lint, or test suite. Work consists of editing the constants a
 - `input/`: source material for the project. Do not write into this folder.
 - `output/`: deliverables and project-adjacent files.
 - `soxs_uvvis_analysis/`: the UV-VIS notebook, reference tables, VIS spectra, results, reports, and two `soxspipe` VIS working directories. See `soxs_uvvis_analysis/README.md`.
-- `soxs_nir_analysis/`: the NIR script `soxs_telluric_wavelength_offsets.py`, `rerun.sh`, the HITRAN line list, NIR spectra, X-Shooter products, and `legacy/` (a superseded script). See `soxs_nir_analysis/README.md`.
+- `soxs_nir_analysis/`: the NIR script `soxs_telluric_wavelength_offsets.py`, the HITRAN line list, NIR spectra, X-Shooter products, and `legacy/` (a superseded script). See `soxs_nir_analysis/README.md`.
 - `shared/`: `project_data/` (the 18 GB `soxspipe` working directory for both arms), `export.sh`, `cp_data.sh`, `telluric_lines_from_hitran.py`, and `hitran_cache/`. See `shared/README.md`.
 
-The READMEs hold the method, the settings, and the data sets. Read them before you change code. Do not copy their content into this file.
+The READMEs hold the method. The NIR settings are documented by comments in the script. Read them before you change code. Do not copy their content into this file.
 
 ## Common commands
 
@@ -34,7 +34,7 @@ cd soxs_uvvis_analysis && jupyter lab
 cd shared && python telluric_lines_from_hitran.py --wmin 8000 --wmax 8400 --min-intensity 1e-25 --out telluric_8000_8400.py
 ```
 
-The scripts take no command-line arguments (except `telluric_lines_from_hitran.py`). Set inputs by editing the `# INPUTS` block of the script or cell 2 of the notebook. Run `soxspipe` and `shared/export.sh` from inside `shared/project_data/`. `soxs_nir_analysis/rerun.sh` re-reduces one NIR exposure and runs the script again.
+The scripts take no command-line arguments (except `telluric_lines_from_hitran.py`). Set inputs by editing the `# INPUTS` block of the script or cell 2 of the notebook. Run `soxspipe` and `shared/export.sh` from inside `shared/project_data/`.
 
 ## Pipeline-version comparison
 
@@ -42,7 +42,6 @@ The same standard-star exposures are kept for three pipeline versions: `soxs_ext
 
 ## Known stale items
 
-- `shared/cp_data.sh` has `DEST_DIR` set to an old Desktop path, and it reads from `/Volumes/SOXS/raw_archive/soxs_commissioning_data`, which must be mounted.
 - The scripts in `soxs_nir_analysis/legacy/` still use the old paths.
 
 ## Version control
