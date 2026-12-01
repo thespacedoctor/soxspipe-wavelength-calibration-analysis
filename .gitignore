@@ -32,3 +32,5 @@ __pycache__/
 /soxs_nir_analysis/legacy/2026-01/
 .claude
 /AGENTS.md
+/CLAUDE.md
+/docs/agents/
