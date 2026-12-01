@@ -36,13 +36,13 @@ The first line of the list appears twice in the file. This is harmless.
 
 ## cp_data.sh
 
-`cp_data.sh` copies extracted spectra from the raw archive into one folder. It finds 12 NIR and 39 VIS `*_EXTRACTED_MERGED.fits` files by exact file name with `fd`, and copies each with `cp`.
+`cp_data.sh` copies 12 NIR standard-star spectra from the `soxspipe` working directory into `soxs_nir_analysis/data/soxs_extractions_0.20.0/`. It finds each `*_SPECTRUM.fits` file by its exposure name with `fd -u` in `shared/nir_workspace/sessions/`, and copies it with `cp`. It makes the destination folder if it does not exist. The VIS file list from the older version of the script is kept as commented-out lines.
 
 Before you run it:
 
-- The disk `/Volumes/SOXS` must be mounted. The script reads from `/Volumes/SOXS/raw_archive/soxs_commissioning_data`.
+- Reduce the exposures with `soxspipe` in `shared/nir_workspace/`.
 - Install `fd`.
-- Change `DEST_DIR`. It still points to an old path (`/Users/Dave/Dropbox/Mac/Desktop/eso_soxspipe_wavelength_cal_investigation_plots/soxs_extractions_v.dev`) that does not exist in this workspace. Set it to a folder in `soxs_uvvis_analysis/data/` or `soxs_nir_analysis/data/`.
+- `ROOT_DIR` and `DEST_DIR` are absolute paths to this workspace. Change them if the workspace moves.
 
 ## telluric_lines_from_hitran.py
 
