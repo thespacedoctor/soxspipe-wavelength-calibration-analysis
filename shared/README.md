@@ -21,7 +21,7 @@ cd shared/project_data
 soxspipe stare sessions/base/sof/<SOF_NAME>.sof -x
 ```
 
-Replace `<SOF_NAME>` with the name of a `sof` file. The NIR script `../soxs_nir_analysis/rerun.sh` uses this pattern. The folder is not in version control.
+Replace `<SOF_NAME>` with the name of a `sof` file. The folder is not in version control.
 
 ## export.sh
 
