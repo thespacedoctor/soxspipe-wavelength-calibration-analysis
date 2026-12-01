@@ -1,6 +1,37 @@
 # SOXS NIR wavelength calibration analysis
 
-This folder contains the script and data used to measure wavelength offsets in SOXS NIR spectra against HITRAN telluric lines. The script was originally written by Michaël Marsset, and Dave has edited it.
+This folder contains the `soxs_telluric_wavelength_offsets.py` script (originally written by Michaël and adapted by Dave) and data that measure wavelength offsets in SOXS NIR spectra against HITRAN telluric lines. 
+
+Here is an overview of the main updates Dave has made to the script:
+
+* A more robust measurement of the minima of the telluric lines, rejecting the null/erroneous fits. These were hard to find without visualising how the code fit the minima.
+* Below you will find a table of the slit widths for the X-shooter data used for comparison. As you can see, the greatest width is 1.2 arcseconds. Therefore, it is an unfair comparison to compare these against SOXS data with a slit width of 5 arcseconds. All X-shooter data were taken in nodding mode, whereas the SOXS data is a mixture of stare and nodding. The script now has a `MAX_SLIT_WIDTH_ARCSEC` setting to set the maximum slit width allowed in the comparison plots.
+
+
+| Slit Width | Frequency |
+|--------|-----------|
+| 0.4    | 1         |
+| 0.6    | 8         |
+| 0.9    | 7         |
+| 1.2    | 4         |
+| **Total** | **20** |
+
+
+## Comparison of the 1751.1 nm HITRAN line region
+
+**soxspipe v0.17.1**
+
+<img width="1589" height="1082" alt="image" src="https://github.com/user-attachments/assets/f2cccdc0-03dd-4891-8316-50370fe5f7d1" />
+
+**soxspipe v0.19.0**
+
+<img width="1658" height="1123" alt="image" src="https://github.com/user-attachments/assets/65413afb-da8f-4c3e-a42b-750f3e27ccf5" />
+
+**soxspipe v0.20.0**
+
+<img width="1727" height="1112" alt="image" src="https://github.com/user-attachments/assets/9004b1ea-8661-4560-9a9a-a5d8fc09e056" />
+
+
 
 ## What the script does
 
