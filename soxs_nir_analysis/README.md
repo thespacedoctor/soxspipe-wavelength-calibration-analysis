@@ -17,6 +17,7 @@ The spectra are not in this repository. Before you run the script, set `SOXS_ROO
   | **Total** | **20** |
 
 - `MIN_MEDIAN_SNR` sets the lowest median SNR of the SOXS spectra that the script uses (default 15). The script reads the SNR from the header key `ESO QC SNR MEDIAN`. It is needed because a low-SNR spectrum gives noisy line minima. Set it to `None` to turn the cut off. A spectrum without the key (for example, the `soxspipe` 0.17.1 products) is kept, and when the cut is on the script prints a warning.
+- `MIN_GOOD_LINES` sets the fewest good lines (accepted and not clipped, after the global shift) that a SOXS spectrum needs (default 100). It is needed because a spectrum with few good lines gives an unreliable global shift. In the 0.20.0 data, a GD71 spectrum with 49 lines and a 5 arcsec stare spectrum with 76 lines had about three times the scatter of the others. A spectrum below the minimum is listed as failed at the end of the run. Set it to `None` to turn the cut off. The X-Shooter spectra are not cut.
 - `MIN_DEPTH` and `MAX_CORE_RATIO` reject lines that are too shallow or saturated. The script also rejects a minimum at the edge of the search window. These tests are needed because the first version accepted false minima, which gave wrong offsets.
 - `MIN_XSH_FRACTION` and `XSH_MAX_OFFSET_NM` keep only the HITRAN lines that the X-Shooter spectra measure well. This is needed because not every HITRAN line can be measured well, and a line that the X-Shooter spectra cannot measure adds noise to the SOXS offsets.
 - `CORE_SIGMA_FACTOR` and `SIDEBAND_WIDTH_NM` set the local continuum around each line. The script fits the continuum to sidebands outside the line core, and the core scales with the measured line width of each spectrum. This is needed to measure the depth of a line correctly, which the depth and saturation tests use.
@@ -95,7 +96,7 @@ Stages 3 and 4 print one results table for each instrument. Each row is one spec
 
 All values are in nm. A line under the table gives the median and the standard deviation of the global shifts.
 
-At the end, the script lists each failed file with its instrument and error text. The last line is `Wrote N files to <OUTDIR>`.
+At the end, the script lists each failed file with its instrument and error text. This includes SOXS spectra with fewer than `MIN_GOOD_LINES` good lines. The last line is `Wrote N files to <OUTDIR>`.
 
 By default the script does not print each skipped file or each saved path. Set `VERBOSE = True` to print them. A warning, such as an unknown slit width or median SNR, always prints.
 

@@ -39,13 +39,16 @@ TELL_FILE = Path("reference/telluric_5_lines.dat")
 XSHOOTER_ROOT = Path("data/xshooter_extractions")
 
 # A SOXS SPECTRUM IS KEPT WHEN ANY OF THESE STRINGS MATCHES ITS OBSERVATION NAME.
-SOXS_MATCH_STRING = ["SOXS_LTT3218", "SOXS_Feige110", "SOXS_EG21"]
+SOXS_MATCH_STRING = ["SOXS_LTT3218", "SOXS_Feige110", "SOXS_EG21", "SOXS_GD71"]
 # MAXIMUM SLIT WIDTH (ARCSEC) OF SOXS SPECTRA TO USE; NONE DISABLES THE CUT.
 # THE WIDTH IS READ FROM SLIT_HEADER_KEYS, THEN THE FILE NAME, THEN THE OBS NAME; WITH NO WIDTH THE SPECTRUM IS KEPT.
 MAX_SLIT_WIDTH_ARCSEC = 5.0
 # MINIMUM MEDIAN SNR (HEADER KEY ESO QC SNR MEDIAN) OF SOXS SPECTRA TO USE; NONE DISABLES THE CUT.
 # A SPECTRUM WITHOUT THE KEY (E.G. SOXSPIPE 0.17.1 PRODUCTS) IS KEPT WITH A WARNING.
 MIN_MEDIAN_SNR = 15.0
+# MINIMUM NUMBER OF GOOD LINES (ACCEPTED AND NOT CLIPPED, AFTER THE GLOBAL SHIFT) A SOXS SPECTRUM NEEDS TO BE USED.
+# A SPECTRUM WITH FEWER IS LISTED AS FAILED; NONE DISABLES THE CUT. THE X-SHOOTER SPECTRA ARE NOT CUT.
+MIN_GOOD_LINES = 100
 # AN X-SHOOTER SPECTRUM IS KEPT WHEN THIS STRING MATCHES ITS OBSERVATION NAME.
 XSHOOTER_MATCH_STRING = "Hip012377_TELL_SLT"
 # MAXIMUM NUMBER OF X-SHOOTER SPECTRA TO LOAD.
@@ -1197,9 +1200,11 @@ def build_analysis_results(
     validation: pd.DataFrame,
     all_lines_nm: np.ndarray | None = None,
     instrument: str = "SOXS",
+    min_good_lines: int | None = None,
 ) -> tuple[list, list]:
     # COLLECT ORIGINAL AND SHIFTED OFFSETS PER SPECTRUM OF ONE INSTRUMENT; RETURN (RESULTS, FAILED SPECTRA).
     # ALL_LINES_NM IS THE FULL HITRAN LIST, USED TO MASK NEIGHBOURING LINES OUT OF THE SIDEBANDS.
+    # A SPECTRUM WITH FEWER THAN MIN_GOOD_LINES GOOD LINES IN THE GLOBAL SHIFT IS RECORDED AS FAILED.
     results, failures = [], []
     allLines = np.asarray(lines_nm if all_lines_nm is None else all_lines_nm, dtype=float)
 
@@ -1216,6 +1221,8 @@ def build_analysis_results(
                 mask_lines_nm=allLines,
                 mask_offset_nm=sigmaInfo["median_offset_nm"],
             )
+            if min_good_lines is not None and shiftInfo["n_lines"] < min_good_lines:
+                raise ValueError(f"too few good lines ({shiftInfo['n_lines']} < {min_good_lines})")
         except ValueError as e:
             log_detail(f"{instrument} {spectrum_name(s, instrument)}: global shift failed, {e}")
             failures.append({"instrument": instrument, "file": s["file"], "error": str(e)})
@@ -2059,7 +2066,8 @@ def print_settings_header() -> None:
     snrCut = "none" if MIN_MEDIAN_SNR is None else f">= {MIN_MEDIAN_SNR}"
     print("SOXS NIR telluric wavelength offsets")
     print(f"  SOXS data:      {SOXS_ROOT}")
-    print(f"  SOXS targets:   {', '.join(SOXS_MATCH_STRING)} (slit {slitCut}, median SNR {snrCut})")
+    linesCut = "none" if MIN_GOOD_LINES is None else f">= {MIN_GOOD_LINES}"
+    print(f"  SOXS targets:   {', '.join(SOXS_MATCH_STRING)} (slit {slitCut}, median SNR {snrCut}, good lines {linesCut})")
     print(f"  X-shooter data: {XSHOOTER_ROOT} ({XSHOOTER_MATCH_STRING}, max {MAX_XSHOOTER_FILES} files)")
     print(f"  Line list:      {TELL_FILE}")
     print(f"  Output:         {OUTDIR}")
@@ -2169,7 +2177,9 @@ def main() -> None:
 
     # MEASURE ALL LINE OFFSETS AND GLOBAL SHIFTS FOR EACH SOXS SPECTRUM.
     log_step(3, f"Measuring SOXS offsets on {len(measurement_lines)} lines")
-    all_results, analysisFailures = build_analysis_results(soxs, measurement_lines, validation, tell_nm_air)
+    all_results, analysisFailures = build_analysis_results(
+        soxs, measurement_lines, validation, tell_nm_air, min_good_lines=MIN_GOOD_LINES
+    )
     failures = soxsFailures + xshFailures + analysisFailures
     print_shift_report(all_results)
 

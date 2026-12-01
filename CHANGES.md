@@ -6,6 +6,7 @@
 - **FEATURE**: velocity-corrected per-order wavelength corrections and scatter for the UV-VIS notebook (barycentric correction, fitted star velocities, telluric anchors)
 - **FEATURE**: NIR telluric script runs the same global-shift analysis on the X-Shooter spectra (`XSH_OUTFILE_PREFIX`) and writes their lines and summary CSVs, cutouts PDF, and plots; the lines are validated by the same spectra, so the result is not independent
 - **FEATURE**: NIR telluric script writes SOXS − X-Shooter differentials, lines/summary/reference_lines CSVs, and a diagnostic cutout PDF of the measured lines
+- **ENHANCEMENT**: NIR telluric script lists SOXS spectra with fewer than `MIN_GOOD_LINES` (default 100) good lines as failed; GD71 added to `SOXS_MATCH_STRING`
 - **ENHANCEMENT**: NIR telluric script skips SOXS spectra with a median SNR (`ESO QC SNR MEDIAN`) below `MIN_MEDIAN_SNR` (default 15)
 - **ENHANCEMENT**: UV-VIS telluric and stellar shift diagnostic plots share one x-range and one key: order bands in the background, marker color for slit (`SLIT_COLORS`), marker shape for star (`STAR_MARKER_PALETTE`); the stellar plot now includes every slit and `ORDER_MARKERS` and `SLIT_MARKERS` are removed
 - **ENHANCEMENT**: one two-panel UV-VIS shift diagnostic figure (telluric above stellar, `shift_diagnostic.png`) with dashed lines between the orders, a fixed y-axis range (`SHIFT_YLIM_ANGSTROM`), and one by-order table with telluric rows first

@@ -1739,3 +1739,64 @@ def test_read_soxs_spectrum_keeps_spectrum_exactly_at_min_median_snr(tmp_path, m
     monkeypatch.setattr(m, "MIN_MEDIAN_SNR", 15.0)
     path = write_soxs_fits(tmp_path / "edge_SOXS_SPECTRUM.fits", snr=15.0)
     assert m.read_soxs_spectrum(path) is not None
+
+
+# =========================
+# MINIMUM GOOD LINES CUT
+# =========================
+
+
+def test_pipeline_records_spectrum_with_too_few_good_lines_as_failed(tmp_path):
+    # ARRANGE: THE SYNTHETIC SPECTRUM HAS ABOUT 19 LINES, FEWER THAN THE MINIMUM.
+    lines, _xsh, soxs = make_pipeline_inputs(tmp_path)
+    validation = m.validate_reference_lines([], lines)
+
+    # ACT
+    results, failures = m.build_analysis_results(soxs, lines, validation, min_good_lines=lines.size + 1)
+
+    # ASSERT
+    assert results == []
+    assert len(failures) == 1
+    assert failures[0]["file"] == soxs[0]["file"]
+    assert "too few good lines" in failures[0]["error"]
+
+
+def test_pipeline_keeps_spectrum_with_enough_good_lines(tmp_path):
+    lines, _xsh, soxs = make_pipeline_inputs(tmp_path)
+    validation = m.validate_reference_lines([], lines)
+
+    results, failures = m.build_analysis_results(soxs, lines, validation, min_good_lines=5)
+
+    assert failures == []
+    assert len(results) == 1
+
+
+def test_pipeline_has_no_good_lines_cut_by_default(tmp_path):
+    lines, _xsh, soxs = make_pipeline_inputs(tmp_path)
+    validation = m.validate_reference_lines([], lines)
+
+    results, failures = m.build_analysis_results(soxs, lines, validation)
+
+    assert failures == []
+    assert len(results) == 1
+
+
+def test_min_good_lines_setting_defaults_to_100():
+    assert m.MIN_GOOD_LINES == 100
+
+
+def test_pipeline_good_lines_cut_keeps_count_equal_to_minimum_and_rejects_one_below(tmp_path):
+    # ARRANGE: READ THE SYNTHETIC SPECTRUM'S GOOD-LINE COUNT WITH THE CUT OFF.
+    lines, _xsh, soxs = make_pipeline_inputs(tmp_path)
+    validation = m.validate_reference_lines([], lines)
+    uncut, _ = m.build_analysis_results(soxs, lines, validation)
+    nGood = uncut[0]["shift_info"]["n_lines"]
+
+    # ACT
+    keptAtMinimum, _ = m.build_analysis_results(soxs, lines, validation, min_good_lines=nGood)
+    cutAboveCount, failures = m.build_analysis_results(soxs, lines, validation, min_good_lines=nGood + 1)
+
+    # ASSERT
+    assert len(keptAtMinimum) == 1
+    assert cutAboveCount == []
+    assert len(failures) == 1
