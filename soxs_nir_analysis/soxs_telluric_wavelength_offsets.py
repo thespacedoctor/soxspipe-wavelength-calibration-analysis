@@ -43,6 +43,9 @@ SOXS_MATCH_STRING = ["SOXS_LTT3218", "SOXS_Feige110", "SOXS_EG21"]
 # MAXIMUM SLIT WIDTH (ARCSEC) OF SOXS SPECTRA TO USE; NONE DISABLES THE CUT.
 # THE WIDTH IS READ FROM SLIT_HEADER_KEYS, THEN THE FILE NAME, THEN THE OBS NAME; WITH NO WIDTH THE SPECTRUM IS KEPT.
 MAX_SLIT_WIDTH_ARCSEC = 5.0
+# MINIMUM MEDIAN SNR (HEADER KEY ESO QC SNR MEDIAN) OF SOXS SPECTRA TO USE; NONE DISABLES THE CUT.
+# A SPECTRUM WITHOUT THE KEY (E.G. SOXSPIPE 0.17.1 PRODUCTS) IS KEPT WITH A WARNING.
+MIN_MEDIAN_SNR = 15.0
 # AN X-SHOOTER SPECTRUM IS KEPT WHEN THIS STRING MATCHES ITS OBSERVATION NAME.
 XSHOOTER_MATCH_STRING = "Hip012377_TELL_SLT"
 # MAXIMUM NUMBER OF X-SHOOTER SPECTRA TO LOAD.
@@ -157,6 +160,7 @@ OUTFILE_PREFIX = f"{'_'.join(SOXS_MATCH_STRING)}_telluric_offsets"
 XSH_OUTFILE_PREFIX = f"XSHOOTER_{XSHOOTER_MATCH_STRING}_telluric_offsets"
 
 SOXS_FLUX_COL = "FLUX_COUNTS"
+SNR_HEADER_KEY = "HIERARCH ESO QC SNR MEDIAN"
 SLIT_HEADER_KEYS = ["HIERARCH ESO INS OPTI5 NAME", "HIERARCH ESO INS SLIT NAME", "HIERARCH ESO INS SLIT1 NAME"]
 XSHOOTER_FILENAME = "SDP_TELL_SLIT_FLUX_MERGE1D_NIR.fits"
 MAD_TO_SIGMA = 1.4826
@@ -438,6 +442,16 @@ def get_slit_width_arcsec(header, filepath: Path | None = None, obs_name: str = 
     return obsWidths.pop() if len(obsWidths) == 1 else None
 
 
+def get_median_snr(header) -> float | None:
+    # RETURN THE PIPELINE'S MEDIAN SNR FROM THE HEADER, OR NONE WHEN MISSING OR NOT FINITE.
+    value = header.get(SNR_HEADER_KEY)
+    try:
+        snr = float(value)
+    except (TypeError, ValueError):
+        return None
+    return snr if np.isfinite(snr) else None
+
+
 def read_soxs_spectrum(filepath: Path):
     # READ ONE SOXS SPECTRUM AND STANDARDIZE ITS FIELDS.
     with fits.open(filepath) as hdul:
@@ -463,6 +477,16 @@ def read_soxs_spectrum(filepath: Path):
                 print(f"  ! SOXS {filepath.name}: slit width unknown, kept")
             elif slitWidth > MAX_SLIT_WIDTH_ARCSEC:
                 log_detail(f"SOXS {filepath.name}: skipped, slit {slitWidth} > {MAX_SLIT_WIDTH_ARCSEC} arcsec")
+                return None
+
+        # SKIP SPECTRA WITH A MEDIAN SNR BELOW THE MINIMUM.
+        snr = get_median_snr(header)
+        if MIN_MEDIAN_SNR is not None:
+            # ALWAYS PRINTED, NOT ONLY WHEN VERBOSE: THE SNR CUT CANNOT BE APPLIED TO THIS SPECTRUM.
+            if snr is None:
+                print(f"  ! SOXS {filepath.name}: median SNR unknown, kept")
+            elif snr < MIN_MEDIAN_SNR:
+                log_detail(f"SOXS {filepath.name}: skipped, median SNR {snr:.1f} < {MIN_MEDIAN_SNR}")
                 return None
 
         # CHOOSE THE BEST AVAILABLE WAVELENGTH COLUMN.
@@ -496,7 +520,7 @@ def read_soxs_spectrum(filepath: Path):
     else:
         mode = "unknown"
 
-    return {"instrument": "SOXS", "wave": wave_nm, "flux": flux, "date": date_obs, "file": filepath, "mode": mode}
+    return {"instrument": "SOXS", "wave": wave_nm, "flux": flux, "date": date_obs, "file": filepath, "mode": mode, "snr": snr}
 
 
 def try_read(reader: Callable[[Path], dict | None], filepath: Path, instrument: str) -> tuple[dict | None, dict | None]:
@@ -2032,9 +2056,10 @@ def assemble_tables(
 def print_settings_header() -> None:
     # PRINT THE SETTINGS THAT DEFINE THIS RUN, SO THE LOG RECORDS WHAT WAS ANALYSED.
     slitCut = "none" if MAX_SLIT_WIDTH_ARCSEC is None else f"<= {MAX_SLIT_WIDTH_ARCSEC} arcsec"
+    snrCut = "none" if MIN_MEDIAN_SNR is None else f">= {MIN_MEDIAN_SNR}"
     print("SOXS NIR telluric wavelength offsets")
     print(f"  SOXS data:      {SOXS_ROOT}")
-    print(f"  SOXS targets:   {', '.join(SOXS_MATCH_STRING)} (slit {slitCut})")
+    print(f"  SOXS targets:   {', '.join(SOXS_MATCH_STRING)} (slit {slitCut}, median SNR {snrCut})")
     print(f"  X-shooter data: {XSHOOTER_ROOT} ({XSHOOTER_MATCH_STRING}, max {MAX_XSHOOTER_FILES} files)")
     print(f"  Line list:      {TELL_FILE}")
     print(f"  Output:         {OUTDIR}")

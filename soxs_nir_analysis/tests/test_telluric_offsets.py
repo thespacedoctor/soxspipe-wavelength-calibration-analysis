@@ -1646,6 +1646,8 @@ def test_unknown_slit_width_warning_prints_even_when_not_verbose(tmp_path, monke
     fits.HDUList([fits.PrimaryHDU(header=header), table]).writeto(tmp_path / "a_SOXS_SPECTRUM.fits")
     monkeypatch.setattr(m, "SOXS_ROOT", tmp_path)
     monkeypatch.setattr(m, "VERBOSE", False)
+    # THE FIXTURE HAS NO SNR KEY EITHER; DISABLE THAT CUT SO ONLY THE SLIT WARNING IS TESTED.
+    monkeypatch.setattr(m, "MIN_MEDIAN_SNR", None)
 
     # ACT
     spectra, _ = m.find_soxs_spectra()
@@ -1656,3 +1658,84 @@ def test_unknown_slit_width_warning_prints_even_when_not_verbose(tmp_path, monke
         "  ! SOXS a_SOXS_SPECTRUM.fits: slit width unknown, kept",
         "  SOXS: 1 file, 1 kept, 0 skipped, 0 failed",
     ]
+
+
+# =========================
+# MEDIAN SNR CUT
+# =========================
+
+
+def write_soxs_fits(path: Path, snr: float | None) -> Path:
+    # MINIMAL SOXS SPECTRUM FILE: MATCHING OBS NAME, NARROW SLIT, OPTIONAL MEDIAN SNR KEY.
+    from astropy.io import fits
+
+    header = fits.Header()
+    header["HIERARCH ESO OBS NAME"] = m.SOXS_MATCH_STRING[0]
+    header["HIERARCH ESO INS SLIT NAME"] = "SLIT1.0"
+    if snr is not None:
+        header["HIERARCH ESO QC SNR MEDIAN"] = snr
+    wave = make_wave()
+    table = fits.BinTableHDU.from_columns(
+        [fits.Column(name="WAVE", format="D", array=wave), fits.Column(name="FLUX_COUNTS", format="D", array=np.ones_like(wave))],
+        name="SPECTRUM",
+    )
+    fits.HDUList([fits.PrimaryHDU(header=header), table]).writeto(path)
+    return path
+
+
+@pytest.fixture
+def unnormalized(monkeypatch):
+    monkeypatch.setattr(m, "NORMALIZE", False)
+
+
+def test_get_median_snr_reads_the_qc_header_value():
+    from astropy.io import fits
+
+    header = fits.Header()
+    header["HIERARCH ESO QC SNR MEDIAN"] = 49.3
+    assert m.get_median_snr(header) == pytest.approx(49.3)
+
+
+def test_get_median_snr_is_none_when_the_key_is_missing():
+    from astropy.io import fits
+
+    assert m.get_median_snr(fits.Header()) is None
+
+
+def test_read_soxs_spectrum_skips_spectrum_below_min_median_snr(tmp_path, monkeypatch, unnormalized):
+    monkeypatch.setattr(m, "MIN_MEDIAN_SNR", 15.0)
+    path = write_soxs_fits(tmp_path / "low_SOXS_SPECTRUM.fits", snr=10.0)
+    assert m.read_soxs_spectrum(path) is None
+
+
+def test_read_soxs_spectrum_keeps_spectrum_above_min_median_snr(tmp_path, monkeypatch, unnormalized):
+    monkeypatch.setattr(m, "MIN_MEDIAN_SNR", 15.0)
+    path = write_soxs_fits(tmp_path / "high_SOXS_SPECTRUM.fits", snr=20.0)
+    spec = m.read_soxs_spectrum(path)
+    assert spec is not None
+    assert spec["snr"] == pytest.approx(20.0)
+
+
+def test_read_soxs_spectrum_keeps_spectrum_without_snr_key_and_warns(tmp_path, monkeypatch, capsys, unnormalized):
+    monkeypatch.setattr(m, "MIN_MEDIAN_SNR", 15.0)
+    path = write_soxs_fits(tmp_path / "nosnr_SOXS_SPECTRUM.fits", snr=None)
+    assert m.read_soxs_spectrum(path) is not None
+    assert "median SNR unknown" in capsys.readouterr().out
+
+
+def test_read_soxs_spectrum_keeps_low_snr_spectrum_when_cut_disabled(tmp_path, monkeypatch, unnormalized):
+    monkeypatch.setattr(m, "MIN_MEDIAN_SNR", None)
+    path = write_soxs_fits(tmp_path / "low_SOXS_SPECTRUM.fits", snr=10.0)
+    assert m.read_soxs_spectrum(path) is not None
+
+
+def test_get_median_snr_is_none_when_the_value_is_not_finite():
+    # ASTROPY REFUSES NAN IN A FITS HEADER, SO A DICT STANDS IN FOR IT.
+    assert m.get_median_snr({m.SNR_HEADER_KEY: float("nan")}) is None
+    assert m.get_median_snr({m.SNR_HEADER_KEY: "n/a"}) is None
+
+
+def test_read_soxs_spectrum_keeps_spectrum_exactly_at_min_median_snr(tmp_path, monkeypatch, unnormalized):
+    monkeypatch.setattr(m, "MIN_MEDIAN_SNR", 15.0)
+    path = write_soxs_fits(tmp_path / "edge_SOXS_SPECTRUM.fits", snr=15.0)
+    assert m.read_soxs_spectrum(path) is not None

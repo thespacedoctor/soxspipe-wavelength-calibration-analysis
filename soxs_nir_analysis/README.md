@@ -16,6 +16,7 @@ The spectra are not in this repository. Before you run the script, set `SOXS_ROO
   | 1.2 | 4 |
   | **Total** | **20** |
 
+- `MIN_MEDIAN_SNR` sets the lowest median SNR of the SOXS spectra that the script uses (default 15). The script reads the SNR from the header key `ESO QC SNR MEDIAN`. It is needed because a low-SNR spectrum gives noisy line minima. Set it to `None` to turn the cut off. A spectrum without the key (for example, the `soxspipe` 0.17.1 products) is kept, and when the cut is on the script prints a warning.
 - `MIN_DEPTH` and `MAX_CORE_RATIO` reject lines that are too shallow or saturated. The script also rejects a minimum at the edge of the search window. These tests are needed because the first version accepted false minima, which gave wrong offsets.
 - `MIN_XSH_FRACTION` and `XSH_MAX_OFFSET_NM` keep only the HITRAN lines that the X-Shooter spectra measure well. This is needed because not every HITRAN line can be measured well, and a line that the X-Shooter spectra cannot measure adds noise to the SOXS offsets.
 - `CORE_SIGMA_FACTOR` and `SIDEBAND_WIDTH_NM` set the local continuum around each line. The script fits the continuum to sidebands outside the line core, and the core scales with the measured line width of each spectrum. This is needed to measure the depth of a line correctly, which the depth and saturation tests use.
@@ -75,9 +76,9 @@ The script prints a settings header, then four numbered stages:
 3. `[3/4]` Measuring the SOXS offsets.
 4. `[4/4]` Measuring the X-shooter offsets (control).
 
-The header shows the SOXS data folder, the SOXS targets and slit cut, the X-shooter data folder, the line list, and the output folder.
+The header shows the SOXS data folder, the SOXS targets, the slit cut, and the median SNR cut, the X-shooter data folder, the line list, and the output folder.
 
-The file scan prints one summary line for each instrument. For example, `SOXS: 15 files, 10 kept, 5 skipped, 0 failed`. A file counts as skipped when a filter rejects it (target, slit width, file name, or the X-shooter limit). It counts as failed when it cannot be loaded.
+The file scan prints one summary line for each instrument. For example, `SOXS: 15 files, 10 kept, 5 skipped, 0 failed`. A file counts as skipped when a filter rejects it (target, slit width, median SNR, file name, or the X-shooter limit). It counts as failed when it cannot be loaded.
 
 Stages 3 and 4 print one results table for each instrument. Each row is one spectrum. The spectrum name has the ending that all names share removed. The columns are:
 
@@ -96,7 +97,7 @@ All values are in nm. A line under the table gives the median and the standard d
 
 At the end, the script lists each failed file with its instrument and error text. The last line is `Wrote N files to <OUTDIR>`.
 
-By default the script does not print each skipped file or each saved path. Set `VERBOSE = True` to print them. A warning, such as an unknown slit width, always prints.
+By default the script does not print each skipped file or each saved path. Set `VERBOSE = True` to print them. A warning, such as an unknown slit width or median SNR, always prints.
 
 ## Outputs
 
