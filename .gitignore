@@ -22,6 +22,7 @@ __pycache__/
 /soxs_uvvis_analysis/data/
 /soxs_nir_analysis/data/
 /shared/project_data/
+/shared/nir_workspace/
 /shared/hitran_cache/
 /soxs_uvvis_analysis/soxspipe_workdirs/
 
