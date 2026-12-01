@@ -25,6 +25,9 @@ TL;DR ... skip to the [results](#results).
 - `CORE_SIGMA_FACTOR` and `SIDEBAND_WIDTH_NM` set the local continuum around each line. The script fits the continuum to sidebands outside the line core, and the core scales with the measured line width of each spectrum. This is needed to measure the depth of a line correctly, which the depth and saturation tests use.
 - `REFINE_HALF_WINDOW_NM` and `CLIP_SIGMA` control the global shift of each spectrum. The shift is now the clipped median of the offsets of all accepted lines, with a second pass in a narrower window. It replaces the shift from a polynomial fit to one reference line, which depended on that one line.
 - `DIAGNOSTIC_CUTOUTS` writes a PDF that shows the fit to each line, coloured by status (accepted, clipped, or rejected). It is needed because bad fits to the minima were hard to find without seeing them.
+
+  <img width="2870" height="1433" alt="image" src="https://github.com/user-attachments/assets/3f346b74-8a5b-4376-98df-98c4e377dcdc" />
+
 - `VERBOSE` prints the detail of each file. By default the script prints only four numbered stages and one results table for each instrument, which makes the output easier to read.
 
 ## What the script does
@@ -133,4 +136,20 @@ A new run overwrites files that have the same name. Files from earlier runs that
 **soxspipe v0.20.0**
 
 <img width="1727" height="1112" alt="image" src="https://github.com/user-attachments/assets/9004b1ea-8661-4560-9a9a-a5d8fc09e056" />
+
+### soxspipe v.0.20.0
+
+**Median global shift +0.0603 nm, std 0.0492 nm**
+
+<img width="1846" height="1008" alt="image" src="https://github.com/user-attachments/assets/4da7b1d2-2fe3-433a-97f5-0e65e3140f4f" />
+<img width="1346" height="1008" alt="image" src="https://github.com/user-attachments/assets/8f0b3e09-0de8-43c9-bf22-1cdfaa68f56e" />
+
+And the X-shooter comparison data:
+
+**Median global shift +0.0059 nm, std 0.0151 nm**
+
+<img width="1846" height="1008" alt="image" src="https://github.com/user-attachments/assets/f0dc4f55-3ac9-4c37-a0c2-78cdbf95b457" />
+<img width="1346" height="1008" alt="image" src="https://github.com/user-attachments/assets/f6463b7e-d509-4073-8370-5c03a71326b0" />
+
+
 
