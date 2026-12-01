@@ -25,6 +25,7 @@
 - **REFACTOR**: split workspace into UV-VIS, NIR and shared folders, each with a README
 - **REFACTOR**: remove `soxs_nir_analysis/rerun.sh` and its documentation
 - **DOCS**: update the NIR README for the rewritten telluric script (method, settings, outputs, tests, known limitation)
+- **DOCS**: shorten the NIR README (changes listed by setting, high-level method) and document every setting with a comment in the script
 - **FIXED**: correct the telluric-window widening comment in the UV-VIS notebook (±7 Å, not ±5 Å)
 - **FIXED**: H-alpha no longer treated as a telluric line; duplicate windows removed; outliers clipped in UV-VIS order statistics
 - **FIXED**: NIR global shift came from one line with a degree-12 polynomial (a spike at 1751.1 nm gave +0.13 to +0.50 nm); it is now the clipped median of per-line offsets
