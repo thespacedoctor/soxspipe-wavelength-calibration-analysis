@@ -4,7 +4,7 @@ This folder holds the script `soxs_telluric_wavelength_offsets.py`. Michaël wro
 
 The spectra are not in this repository. Before you run the script, set `SOXS_ROOT` and `XSHOOTER_ROOT` to the folders that hold your spectra.
 
-TL;DR ... skip to the [results]([#results).
+TL;DR ... skip to the [results](#results).
 
 ## Changes Dave made to the script
 
